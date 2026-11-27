@@ -15,6 +15,7 @@ from matplotlib.lines import Line2D
 from calib_fit_helpers import asymmetric_gaussian
 import event_timestamps_run1 as _ev1
 import event_timestamps_run2 as _ev2
+from common.segments import SEG_COLORS as _SEG_COLORS, UNSTABLE_COLOR
 
 STYLE = {
     'font.size': 13,
@@ -30,10 +31,7 @@ plt.rcParams.update(STYLE)
 ASYM_COLORS = {'L': 'blue', 'R': 'red'}   # asym fit halves: σL blue, σR red
 MAX_GAP_HOURS = 24.0                      # centre line broken across longer gaps
 
-UNSTABLE_COLOR = 'k'   # `ev.UNSTABLE_SEGMENTS`: black, as unsegmented chunks
-SEG_COLORS = {'before_a': 'tab:blue', 'before_c': 'tab:olive', 'during': 'tab:orange', 'after': 'tab:purple',
-              'wide': 'tab:cyan', 'normal_a': 'tab:green', 'normal_b': 'tab:brown', 'narrow': 'tab:pink',
-              **{s: UNSTABLE_COLOR for s in _ev1.UNSTABLE_SEGMENTS + _ev2.UNSTABLE_SEGMENTS}}
+SEG_COLORS = {**_SEG_COLORS, **{s: UNSTABLE_COLOR for s in _ev1.UNSTABLE_SEGMENTS + _ev2.UNSTABLE_SEGMENTS}}   # unstable: black, as unsegmented chunks
 
 # legend handles of the beam-condition markers (`ev.plot_events`, `ev.plot_extended_downtime`, ...)
 CONDITION_HANDLES = [

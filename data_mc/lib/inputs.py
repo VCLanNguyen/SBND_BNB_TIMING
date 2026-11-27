@@ -1,10 +1,10 @@
 """Inputs of the data / MC comparison: paths, data entries (applied calibration + preselection variables), MC slices, true bucket b.
 
-- `set_paths`: every input path (notebook Setup cell); outputs under `OUT` (default `<repo>/output`)
-- `data_entries`: the SBND_RWM_CALIBRATION applied calibration (its `load_raw_df` + `apply_to_tree` on its calibration CSV) joined by entry key
+- `set_paths`: every input path (notebook Setup cell, from `config.py`); outputs under `OUT`
+- `data_entries`: the Sec. 6 applied calibration (`calibration/lib` (its `load_raw_df` + `apply_to_tree` on its calibration CSV) joined by entry key
   to the preselection and bias correction variables read from the same ntuple; cached per run (`OUT/run{1,2}/data_entries.pkl`)
 - `mc_slices`: MC slices with a corrected flash from the module ntuple, truth match, the true ν time legs and the bias correction variables
-- `true_bucket`: b per segment from the SBND_RWM_TRUE_BUCKET output `true_bucket_density.npz`
+- `true_bucket`: b per segment from the Sec. 7 output `true_bucket_density.npz`
 """
 import hashlib
 import json
@@ -17,8 +17,9 @@ import pandas as pd
 import uproot
 
 ROOT = str(Path(__file__).resolve().parents[1])
+CALIB_LIB = str(Path(__file__).resolve().parents[2] / 'calibration' / 'lib')   # Sec. 6 lib: applies the calibration
 TREE = 'timingcalib/timingCalibTree'
-KEY = ['run', 'subrun', 'event', 'slice_id']               # entry key (as SBND_RWM_CALIBRATION `SLICE_KEY`)
+KEY = ['run', 'subrun', 'event', 'slice_id']               # entry key (as calibration/lib `SLICE_KEY`)
 PRESEL_COLS = ['nu_score', 'bfm_score', 'nu_vtx_x', 'nu_vtx_y', 'nu_vtx_z']   # preselection variables (`steps.preselection`)
 CORR_COLS = ['particle_prop_time_ns', 'photon_prop_time_ns', 'bfm_flash_pes', 'bfm_flash_center_y', 'bfm_flash_center_z', 'bfm_flash_width_y',
              'bfm_flash_width_z', 'bfm_charge_total', 'bfm_charge_center_x', 'bfm_charge_width_x', 'flash_tpc']   # bias correction variables (`bias_correction.RAW`)
@@ -26,9 +27,8 @@ PLOT_COLS = ['bfm_charge_center_y', 'bfm_charge_center_z', 'bfm_charge_width_y',
 RWM_MAX_UINT64 = np.iinfo(np.uint64).max
 
 NTUPLE = {1: None, 2: None}     # data ntuple per run
-CALIB_REPO = None               # SBND_RWM_CALIBRATION checkout (its lib is imported)
-CALIB_CSV = {1: None, 2: None}  # calibration CSV per run (SBND_RWM_CALIBRATION output)
-TRUE_BUCKET = None              # SBND_RWM_TRUE_BUCKET output `true_bucket_density.npz`
+CALIB_CSV = {1: None, 2: None}  # calibration CSV per run (Sec. 6 output)
+TRUE_BUCKET = None              # Sec. 7 output `true_bucket_density.npz`
 MC_TREE = None                  # MC module ntuple
 OUT = f'{ROOT}/output'
 FIGURES = f'{OUT}/figures'
@@ -36,30 +36,29 @@ FIGURES = f'{OUT}/figures'
 
 def _need(p, what):
     if not p or not os.path.exists(p):
-        raise FileNotFoundError(f'{what} not found: {p!r} -- set it in the notebook Setup cell')
+        raise FileNotFoundError(f'{what} not found: {p!r} -- set it in config.py')
     return os.path.abspath(p)
 
 
-def set_paths(ntuple, calib_repo, calib_csv, true_bucket, mc_tree, out=None):
+def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out=None):
     """Input paths (any readable path, local or Fermilab; never written to) and output folder (default `<repo>/output`; creates
     `out/run1`, `out/run2`, `out/figures`)."""
-    global CALIB_REPO, TRUE_BUCKET, MC_TREE, OUT, FIGURES
+    global TRUE_BUCKET, MC_TREE, OUT, FIGURES
     for run in (1, 2):
         NTUPLE[run] = _need(ntuple[run], f'Run {run} ntuple')
         CALIB_CSV[run] = _need(calib_csv[run], f'Run {run} calibration CSV')
-    CALIB_REPO = _need(calib_repo, 'SBND_RWM_CALIBRATION checkout')
     TRUE_BUCKET = _need(true_bucket, 'true bucket density')
     MC_TREE = _need(mc_tree, 'MC ntuple')
     OUT = os.path.abspath(out) if out else OUT
     FIGURES = f'{OUT}/figures'
     for d in (f'{OUT}/run1', f'{OUT}/run2', FIGURES):
         os.makedirs(d, exist_ok=True)
-    if f'{CALIB_REPO}/lib' not in sys.path:
-        sys.path.append(f'{CALIB_REPO}/lib')
+    if CALIB_LIB not in sys.path:
+        sys.path.append(CALIB_LIB)
 
 
 def calib_repo():
-    """SBND_RWM_CALIBRATION modules: (stacking, calib_fit_helpers, {run: registry})."""
+    """Sec. 6 calibration modules (`calibration/lib`): (stacking, calib_fit_helpers, {run: registry})."""
     import calib_fit_helpers
     import event_timestamps_run1
     import event_timestamps_run2

@@ -15,6 +15,7 @@ from scipy.optimize import least_squares
 
 import paths
 import ad_trace as at
+from common.segments import SEGMENTS, SEG_NAMES, seg_title
 
 BIN_NS = 0.16                      # = AD sample interval
 SUB = 8                            # fine-grid points per bin
@@ -78,10 +79,7 @@ C_IN_1M = 13.0e-3                  # scope input capacitance at 1 MΩ [nF] (MSO5
 RC_TAU = {pn: Z0 * C_IN_1M if t == '1 MΩ' else 0.0 for pn, t in AD_TERMINATION.items()}
 """Input-RC time constant per AD config [ns]: 1 MΩ = matched source (Z0) into C_IN_1M → causal exp(−t / τ), τ = 0.65 ns (below the 4 ns taps);
 50 Ω: ≈ 0.1 ns, inside `SIG_SCOPE` → 0."""
-SEGMENTS = [(1, 'before_a'), (1, 'before_c'), (1, 'during'), (1, 'after'), (2, 'wide'), (2, 'normal_a'), (2, 'normal_b'), (2, 'narrow')]   # stable segments of the calibration (Run 1 Before Rotation B is unstable: no b)
-SEG_NAMES = {'before_a': 'Before Rotation A', 'before_b': 'Before Rotation B', 'before_c': 'Before Rotation C', 'during': 'During Rotation', 'after': 'After Rotation',
-             'wide': 'Wide', 'normal_a': 'Normal A', 'normal_b': 'Normal B', 'narrow': 'Narrow'}
-SEG_TITLE = {(r, s): f'Run {r} {SEG_NAMES[s]}' for r, s in SEGMENTS}
+SEG_TITLE = {(r, s): seg_title(r, s) for r, s in SEGMENTS}   # SEGMENTS, SEG_NAMES: common/segments.py (stable segments, tech note names)
 
 
 def ad_config(ts):

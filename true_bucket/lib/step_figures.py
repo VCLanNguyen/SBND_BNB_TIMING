@@ -17,8 +17,7 @@ from plot_helpers import SEG_COLORS, FULL
 TN_STYLE = {'font.size': 8, 'axes.titlesize': 8, 'axes.labelsize': 7, 'legend.fontsize': 7, 'xtick.labelsize': 7, 'ytick.labelsize': 7}
 FIT_COLOR = 'tab:orange'
 XLIM = (-10, 10)
-TN_NAMES = {**SEG_NAMES, 'during': 'Rotation'}     # segment names as in the tech note
-title = lambda k: f'Run {k[0]} {TN_NAMES[k[1]]}'
+title = lambda k: f'Run {k[0]} {SEG_NAMES[k[1]]}'
 OMEGA = '$\\Omega$'
 cfg_label = lambda pn: f"AD config {pn} ({AD_TERMINATION[pn].replace('Ω', OMEGA)})"
 GRP = [('Head', 'k')] + [(f'Group {m}', plt.cm.viridis(c)) for m, c in zip((1, 2, 3), (0.25, 0.55, 0.8))]

@@ -10,11 +10,9 @@ import matplotlib.pyplot as plt
 import inputs
 from steps import CORE_N, COSMIC_FRAC_MIN, MC_P, c2_fold
 
-FULL = 6.3                                                  # tech note text width [in]
-RC = {'font.size': 8, 'axes.titlesize': 8, 'axes.labelsize': 7, 'legend.fontsize': 6, 'xtick.labelsize': 7,
-      'ytick.labelsize': 7, 'legend.title_fontsize': 6, 'hatch.linewidth': 0.5}
-SEG_COLORS = {'before_a': 'tab:blue', 'before_c': 'tab:olive', 'during': 'tab:orange', 'after': 'tab:purple',
-              'wide': 'tab:cyan', 'normal_a': 'tab:green', 'normal_b': 'tab:brown', 'narrow': 'tab:pink'}
+from common.segments import SEG_COLORS
+from common.style import FULL, RC as _RC
+RC = {**_RC, 'hatch.linewidth': 0.5}                        # tech note rcParams + thin hatches
 CA = 'tab:purple'                                           # added draws (t_b', δ_TDC)
 G = 'grey'                                                  # references
 W = (-10, 10)

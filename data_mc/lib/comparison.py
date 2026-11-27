@@ -12,13 +12,13 @@ from matplotlib.patches import Patch
 from matplotlib.ticker import FormatStrFormatter
 
 import inputs
+from common.segments import SEGMENTS, SEG_NAMES
 from figures import FULL, RC, SEG_COLORS
 from steps import BIN_W, c1_fit, fit_bins
 
-SEGS = {1: {'before_a': 'Before Rotation A', 'before_c': 'Before Rotation C', 'during': 'Rotation', 'after': 'After Rotation'},
-        2: {'wide': 'Wide', 'normal_a': 'Normal A', 'normal_b': 'Normal B', 'narrow': 'Narrow'}}
-SEG_LABELS = {1: {'before_a': 'Before Rotation A', 'before_b': 'Before Rotation B (Unstable)', 'before_c': 'Before Rotation C',
-                  'during': 'Rotation', 'after': 'After Rotation'}, 2: SEGS[2]}
+SEGS = {run: {s: SEG_NAMES[s] for r, s in SEGMENTS if r == run} for run in (1, 2)}   # stable segments, tech note names
+SEG_LABELS = {1: {s: SEG_NAMES[s] + (' (Unstable)' if s == 'before_b' else '') for s in ('before_a', 'before_b', 'before_c', 'during', 'after')},
+              2: SEGS[2]}                                   # time series: with the unstable segment
 SEG_YLIM = {1: (1.45, 2.65), 2: (1.25, 2.1)}                # σ axis of the time series
 FINE_N = 2.5                                                # single fine bins inside the data core x0 ± this × σ
 REBIN_MIN, REBIN_FRAC = 400, 0.0025                         # outside: merged outward until ≥ max(REBIN_MIN, REBIN_FRAC × data entries)

@@ -1,0 +1,61 @@
+"""Input paths of SBND_BNB_TIMING -- the only file to edit before running the notebooks (README: Inputs).
+
+- External inputs: data ntuples, MC ntuple, raw RWM trace stores (Fermilab copies listed in the README with their md5)
+- Products of earlier sections: by default read from this repo's output (run Secs. 6 → 7 → 8 in order); to run a later section alone, point
+  `CALIB_CSV` / `TRUE_BUCKET` to the shipped copies (README: Inputs)
+- Every notebook Setup calls `show(...)`: prints each path it uses and warns when a product's md5 differs from the shipped one
+"""
+import hashlib
+import os
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+# ===== Set these paths =====
+NTUPLE = {1: '/path/to/run1_timing_calib_ntuple.root',     # data ntuples (TimingCalibAna, module v2)
+          2: '/path/to/run2_timing_calib_ntuple.root'}
+MC_TREE = '/path/to/mc_v2_tempvisfix.root'                 # MC ntuple (TimingCalibAna, module v2)
+AD_STORE = {1: '/path/to/run1_rwm_traces',                 # raw RWM trace stores: folders of run_<DAQ run>.npz (untarred)
+            2: '/path/to/run2_rwm_traces'}
+OUT_DIR = f'{ROOT}/output'                                 # every notebook writes here: OUT_DIR/{calibration,true_bucket,data_mc}
+
+# ===== Products of earlier sections (default: this repo's output) =====
+CALIB_CSV = {run: f'{OUT_DIR}/calibration/run{run}/sbnd_fine_calibration.csv' for run in (1, 2)}   # Sec. 6 → Secs. 7, 8
+TRUE_BUCKET = f'{OUT_DIR}/true_bucket/true_bucket_density.npz'                                      # Sec. 7 → Sec. 8
+
+# md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
+SHIPPED_MD5 = {'CALIB_CSV 1': '453ec593118348123679625110a22eda', 'CALIB_CSV 2': '4df0b9da6c8441507e68dcb96362e6b0',
+               'TRUE_BUCKET': '0b42b67db25a28bd40d39e91df019cdc'}
+
+
+def out(section):
+    """Output folder of a section ('calibration', 'true_bucket', 'data_mc'), created if missing."""
+    d = f'{OUT_DIR}/{section}'
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _md5(path):
+    h = hashlib.md5()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 24), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def show(*names):
+    """Print the paths of `names` (any of NTUPLE, MC_TREE, AD_STORE, CALIB_CSV, TRUE_BUCKET, OUT_DIR); products are md5-checked against
+    `SHIPPED_MD5`, missing inputs raise."""
+    for name in names:
+        value = globals()[name]
+        for key, p in (value.items() if isinstance(value, dict) else [(None, value)]):
+            label = f'{name} {key}' if key is not None else name
+            if name == 'OUT_DIR':
+                print(f'{label:13s} {p}')
+                continue
+            if not os.path.exists(p):
+                raise FileNotFoundError(f'{label} not found: {p!r} -- set it in config.py (README: Inputs)')
+            note = ''
+            if label in SHIPPED_MD5:
+                m = _md5(p)
+                note = '  md5 = shipped' if m == SHIPPED_MD5[label] else f'  WARNING md5 {m} != shipped {SHIPPED_MD5[label]}'
+            print(f'{label:13s} {p}{note}')
