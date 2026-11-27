@@ -36,7 +36,7 @@ Shipped products (the tech note results), to run one section without the ones be
 |---|---|---|---|
 | `run1_calibration.csv`, `run2_calibration.csv` | calibration CSVs (`calibration.ipynb` output) | `CALIB_CSV` | `453ec593118348123679625110a22eda`, `4df0b9da6c8441507e68dcb96362e6b0` |
 | `true_bucket_density.npz` | true bucket b per segment (`true_bucket.ipynb` output) | `TRUE_BUCKET` | `0b42b67db25a28bd40d39e91df019cdc` |
-| `true_bucket_variants.npz` | b of every error variant (`errors.ipynb` output) | `TRUE_BUCKET_VARIANTS` | TODO |
+| `true_bucket_variants.npz` | b of every error variant (`errors.ipynb` output) | `TRUE_BUCKET_VARIANTS` | `cb2799c801445d4937144d12df84dbc2` |
 
 - Every notebook prints the paths it uses (`config.show`) and warns when a product's md5 differs from the shipped one
 - The inputs are never written to
