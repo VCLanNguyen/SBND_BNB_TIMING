@@ -1,7 +1,7 @@
-"""Input / output paths (str, absolute) -- every file path goes through here; set them with `set_paths` in each notebook's Setup cell.
+"""Input / output paths (str, absolute) -- every file path goes through here; each notebook's Setup sets them from `config.py` (`set_paths`).
 
 - Inputs: `STORE[run]` = folder of the stored raw RWM traces (one `run_<DAQ run>.npz` per DAQ run); `CALIB[run]` = calibration CSV of the run
-  (`sbnd_fine_calibration.csv` from SBND_RWM_CALIBRATION: time chunks, periods, segments); `INPUTS` = small inputs shipped with the repo
+  (`sbnd_fine_calibration.csv` from `calibration/`: time chunks, periods, segments); `INPUTS` = small inputs shipped with the repo
 - Outputs: `OUT` (default `<repo>/output`): `OUT/run{1,2}/` = Step 1 trace fits, `OUT/` = extraction products (`out_file`)
 - CSV output: `write_csv(df, path)` -- one timestamp format everywhere (pandas `to_csv` picks it per chunk of rows)
 """
@@ -25,11 +25,11 @@ def set_paths(store=None, calib=None, out=None):
     global OUT
     for run, p in (calib or {}).items():
         if not p or not os.path.isfile(p):
-            raise FileNotFoundError(f'Run {run} calibration CSV not found: {p!r} -- set CALIB_CSV in the notebook Setup cell')
+            raise FileNotFoundError(f'Run {run} calibration CSV not found: {p!r} -- set CALIB_CSV in config.py')
         CALIB[run] = os.path.abspath(p)
     for run, p in (store or {}).items():
         if not p:
-            raise FileNotFoundError(f'Run {run} trace store not set -- set STORE in the notebook Setup cell')
+            raise FileNotFoundError(f'Run {run} trace store not set -- set AD_STORE in config.py')
         STORE[run] = os.path.abspath(p)
         os.makedirs(STORE[run], exist_ok=True)
     OUT = os.path.abspath(out) if out else OUT

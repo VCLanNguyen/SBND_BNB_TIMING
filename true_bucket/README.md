@@ -1,4 +1,4 @@
-# SBND RWM True Bucket
+# True Bucket from Raw RWM Traces (tech note Sec. 7)
 
 True bucket b per segment from the raw RWM traces: the proton time distribution of one BNB bucket, before any detector response. The raw traces of the accelerator RWM scope (IFBeam device `E:NBMI12WV[]`) are cleaned of cable reflections, aligned into 4 bucket groups, and b is found by a forward fit through the AD hardware response R_AD. MC draws its bucket times from b.
 
@@ -8,83 +8,44 @@ Method and results: SBND timing tech note (SBN-doc-XXXXX, TODO), Sec. "True Buck
 
 ```
 true_bucket/
-  fetch_traces.ipynb   optional: rebuild the raw-trace store from IFBeam (Fermilab network)
-  trace_fits.ipynb     Step 1: fit every trace (81 buckets, positions, period, σ, QC)
-  true_bucket.ipynb    Steps 2-6: reflections removed, 4 groups, R_AD, forward fit → b per segment
-  errors.ipynb         Step 6 item 3: total errors of b + cross-segment covariance
-  results.ipynb        results table and figure (tech note Tab. / Fig. "Extraction Results")
-  figures.ipynb        tech note figures of Steps 1-6 and of the appendix "True Bucket Extraction per Segment"
-lib/
-  ad_trace.py          IFBeam queries, raw-trace store, Step 1 trace fit
-  segments.py          time chunks and segments from the calibration CSV, traces per segment
-  ad_response.py       R_AD (cable, scope, echoes, taps, 1 MΩ H), true-bucket shape, forward fit
-  true_bucket.py       Steps 2-6 over the whole spill, errors, products on disk
-  plot_helpers.py      figures: segment colours, style
-  step_figures.py      tech note figures of the extraction steps (`figures.ipynb`)
-  paths.py             input / output paths (`set_paths`), CSV writer
-inputs/
-  traces_run{1,2}.csv  every stored trace key (run, event, ts_ns, status); `fit_row` ≥ 0 = trace of the extraction, in fit order
-  s2_tune_inputs.npz   frozen SBND / MC inputs of the s² tune (Step 6 item 2)
+  fetch_traces.ipynb     optional: rebuild the raw-trace store from IFBeam (Fermilab network)
+  trace_fits.ipynb       Step 1: fit every trace (81 buckets, positions, period, σ, QC)
+  true_bucket.ipynb      Steps 2-6: reflections removed, 4 groups, R_AD, forward fit → b per segment
+  errors.ipynb           Step 6 item 3: total errors of b + cross-segment covariance + b of every error variant
+  results.ipynb          results figure and tables (tech note Fig. ad_results, Tab. ad_results, App. Tab. ad_errors_rms)
+  figures.ipynb          tech note figures of Steps 1-6 and of the appendix "True Bucket Extraction per Segment"
+  sbnd_vs_ad.ipynb       SBND data vs raw RWM traces per time chunk (tech note Sec. "SBND Data and Raw RWM Traces Comparison")
+  lib/
+    ad_trace.py          IFBeam queries, raw-trace store, Step 1 trace fit
+    segments.py          time chunks and segments from the calibration CSV, traces per segment
+    ad_response.py       R_AD (cable, scope, echoes, taps, 1 MΩ H), true-bucket shape, forward fit
+    true_bucket.py       Steps 2-6 over the whole spill, errors, products on disk
+    plot_helpers.py      figures: segment colours, style (from `common/`), date axis
+    step_figures.py      tech note figures of the extraction steps (`figures.ipynb`)
+    tables.py            tech note tables: ad_results, ad_errors_rms (LaTeX)
+    paths.py             input / output paths (`set_paths`), CSV writer
+  inputs/
+    traces_run{1,2}.csv  every stored trace key (run, event, ts_ns, status); `fit_row` ≥ 0 = trace of the extraction, in fit order
+    s2_tune_inputs.npz   frozen SBND / MC inputs of the s² tune (Step 6 item 2)
 ```
 
-## Inputs
+## Inputs, setup, run
 
-| Input | What | Set in |
-|---|---|---|
-| Raw-trace store, Run 1 / Run 2 | one `run_<DAQ run>.npz` per DAQ run: 12000 samples + trailer per IFBeam record | `STORE` in the Setup cell |
-| Calibration CSV, Run 1 / Run 2 | `sbnd_fine_calibration.csv` from [SBND_RWM_CALIBRATION](https://github.com/VCLanNguyen/SBND_RWM_CALIBRATION): time chunks, periods, segments | `CALIB_CSV` in the Setup cell |
-| `inputs/traces_run{1,2}.csv` | which traces the extraction fits, and in which order (the order sets the bootstrap) | shipped |
-| `inputs/s2_tune_inputs.npz` | SBND AD-matched stack moments per segment, MC D_ν, AD-stat weights; only the s² retune of the error variants reads it | shipped |
+Root README: raw-trace stores (`config.AD_STORE`), calibration CSVs (`config.CALIB_CSV`, from `calibration/`), run order, time and memory.
 
-- Any readable path works (local or Fermilab); the inputs are never written to (`fetch_traces` writes only missing keys into `STORE`)
+- Shipped with the repo: `inputs/traces_run{1,2}.csv` (which traces the extraction fits, and in which order: the order sets the bootstrap), `inputs/s2_tune_inputs.npz` (SBND AD-matched stack moments per segment, MC D_ν, AD-stat weights; only the s² retune of the error variants reads it)
 - The only SBND inputs: the β range 1.8-2.4 and s² = 0.175 ns² (constants `AD_B_COND`, `AD_B_S2` in `lib/ad_response.py`), and `s2_tune_inputs.npz`
+- Outputs go to `OUT_DIR/true_bucket/`:
 
-## Data on Fermilab
-
-`/pnfs/sbnd/persistent/users/lnguyen/RWM_Calibration/`:
-
-| File | What | md5 |
-|---|---|---|
-| `run1_rwm_traces.tar` | Run 1 raw-trace store (122 files, 17 MB); `tar -xf` → `run1_rwm_traces/` | `2d9e7ea3e666b0c9f032e629f15a4005` |
-| `run2_rwm_traces.tar` | Run 2 raw-trace store (532 files, 88 MB); `tar -xf` → `run2_rwm_traces/` | `89a42ff9b8e71f43f2d966c4cd594a8a` |
-| `run1_calibration.csv`, `run2_calibration.csv` | calibration CSVs (SBND_RWM_CALIBRATION README) | see there |
-
-## Environment
-
-Python 3.10: `pip install -r requirements.txt`
-
-## Run
-
-First set the paths at the top of each notebook's Setup cell ("Set these paths"):
-
-| Notebook | Paths |
+| Notebook | Writes |
 |---|---|
-| `fetch_traces` | `STORE` |
-| `trace_fits` | `STORE`, `OUT_DIR` |
-| `true_bucket`, `errors` | `STORE`, `CALIB_CSV`, `OUT_DIR` |
-| `results` | `CALIB_CSV`, `OUT_DIR` |
-| `figures` | `STORE`, `CALIB_CSV`, `OUT_DIR` |
-
-- `STORE` and `CALIB_CSV` are placeholders (`/path/to/…`) and must be set; `OUT_DIR` defaults to `<repo>/output` and must be the same in all notebooks
-- Then:
-
-```bash
-cd true_bucket
-for nb in trace_fits true_bucket errors results figures; do
-    jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 $nb.ipynb
-done
-```
-
-| Notebook | Time | Peak RAM | Writes |
-|---|---|---|---|
-| `fetch_traces` | not timed (~35 k IFBeam queries at ~40 / s for an empty store) | not measured | `STORE` (missing keys only) |
-| `trace_fits` | ~3.5 min | 1.4 GB | `OUT_DIR/run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
-| `true_bucket` | ~10 min | 2.1 GB | `OUT_DIR/true_bucket_density.npz` + caches (`ad_term.npz`, `end_of_spill.npz`, `corrected_histograms.npz`, `true_bucket_fits.pkl`) |
-| `errors` | ~45 min | 0.8 GB | `OUT_DIR/true_bucket.csv`, `true_bucket_cov.npz`, `errors_progress.log` |
-| `results` | ~5 s | 0.3 GB | `OUT_DIR/figures/true_bucket_results.png` |
-| `figures` | ~2 min | 2.3 GB | `OUT_DIR/figures/ad_*.png` (needs `trace_fits`, `true_bucket`) |
-
-Run order as listed; each notebook reads the outputs of the ones before it.
+| `fetch_traces` (optional) | `AD_STORE` (missing keys only) |
+| `trace_fits` | `run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
+| `true_bucket` | `true_bucket_density.npz` + caches (`ad_term.npz`, `end_of_spill.npz`, `corrected_histograms.npz`, `true_bucket_fits.pkl`) |
+| `errors` | `true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz`, `errors_progress.log` |
+| `results` | `figures/ad_results.png`, `tables/table_ad_results.tex`, `tables/tables_ad_errors.tex` |
+| `figures` | `figures/ad_*.png` |
+| `sbnd_vs_ad` | `figures/results_sbnd_vs_ad_{sigma,rl_asym,period,intercept,quad}.png`, `tables/table_results_sbnd_vs_ad.tex` |
 
 ## Outputs
 
@@ -105,9 +66,19 @@ Run order as listed; each notebook reads the outputs of the ones before it.
 | `s2`, `rms_ad`, `rms_agg2`, `rms_head` | s² [ns²]; RMS before the s² smear; RMS of the agg2 fit; RMS of the head-group b |
 | `w_g<m>`, `<shape>_g<m>`, `chi2ndof_g<m>` | per group m = 0-3 (head, Groups 1-3): weight, b shape, forward-fit χ²/ndof |
 - `true_bucket_cov.npz`: `keys` (run|seg), `<value>` = cross-segment covariance, `<value>|rho|<group>` = correlation per error group
+- `true_bucket_variants.npz`: per segment (`<run>|<seg>|<name>`), b of every error variant on one grid `tt` (agg2 shape of its σL, σR, βL, βR, mode at 0): `ref`, `var` + `var_group` (extraction choices, s²), `boot` (bootstrap), `slc` + `slc_frac` (time slices); the Sec. 8 MC error band from b reads it
+
+Caches of `true_bucket` (read again by `errors` and `figures`; delete to rebuild):
+
+| File | What | Step |
+|---|---|---|
+| `ad_term.npz` | end-of-spill probes per AD config: b-free cable round-trip transfer from every stored trace | 2 |
+| `end_of_spill.npz` | mean trace after the last bucket per AD config: the short reflection is fitted on it | 2 |
+| `corrected_histograms.npz` | per-bucket histograms of the reflection-corrected traces per segment: input of the forward fit | 2 |
+| `true_bucket_fits.pkl` | 1 MΩ kernel H, taps and group fits | 4-5 |
 
 ## Changing the extraction
 
-- Segments and time chunks: in SBND_RWM_CALIBRATION (then rerun from `true_bucket`); segment number → name: `lib/segments.py` `SEGMENT_NAMES`
-- AD configs (dates, scope input): `AD_CONFIGS`, `AD_TERMINATION` in `lib/ad_response.py`
+- Segments and time chunks: in `calibration/` (then rerun from `true_bucket`); segment number → key: `lib/segments.py` `SEGMENT_NAMES`; names and colours: `common/segments.py`
+- AD configs (dates, scope input): `AD_CONFIGS`, `AD_TERMINATION` in `common/ad_configs.py`
 - Fit window, b conditions, s²: `AD_FWD_N`, `AD_B_COND`, `AD_B_S2` in `lib/ad_response.py`; error variants: `TB_*` constants in `lib/true_bucket.py`, Setup cell of `errors.ipynb`

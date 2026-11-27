@@ -1,7 +1,7 @@
 """Data / MC comparison per segment (tech note Sec. "Comparison as Shipped in Production"): data and MC after Step C2, MC area-normalised to the data.
 
 - `compare`: fine bins ≈ `BIN_W` ns over ± P/2, merged outside the data core (`dyn_groups`), χ² with the statistical errors only
-- `run_figure`: per run, top σ and σR − σL per time chunk by segment (SBND_RWM_CALIBRATION `plot_helpers`, as its segmentation.ipynb),
+- `run_figure`: per run, top σ and σR − σL per time chunk by segment (`calibration/lib` `plot_helpers`, as `calibration/segmentation.ipynb`),
   bottom one density + Data/MC pair per segment (`results_data_mc_run<run>.png`)
 """
 import numpy as np
@@ -136,7 +136,7 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
 
 
 def run_series(fig, spec, run):
-    """σ and σR − σL per time chunk by segment, median ± 3σ bands, legend below (SBND_RWM_CALIBRATION segmentation.ipynb)."""
+    """σ and σR − σL per time chunk by segment, median ± 3σ bands, legend below (as `calibration/segmentation.ipynb`)."""
     stacking, _, regs = inputs.calib_repo()
     from plot_helpers import plot_chunk_series, time_axis
     from registry import assign_segments
@@ -195,7 +195,7 @@ def run_figure(run, res, name='results_data_mc_run{run}'):
     """Per run: time series on top, 2 × 2 data / MC pairs per segment (`res` = {seg: `compare` result}) → `<name>.png` (default
     `results_data_mc_run<run>.png`)."""
     inputs.calib_repo()
-    import plot_helpers                                     # noqa: F401  SBND_RWM_CALIBRATION figure helpers set their own rcParams at import
+    import plot_helpers                                     # noqa: F401  `calibration/lib` figure helpers set their own rcParams at import
     plt.rcParams.update(RC)
     fig = plt.figure(figsize=(FULL, 10.2))
     gs = fig.add_gridspec(2, 1, height_ratios=(1, 1.45), hspace=0.42)

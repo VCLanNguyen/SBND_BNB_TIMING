@@ -1,4 +1,4 @@
-# SBND RWM Timing Calibration
+# RWM Calibration (tech note Sec. 6)
 
 Per-time-chunk calibration of SBND BNB bucket timing against the RWM: bucket positions, period, bunch width σ and skewness σR − σL. Applying it puts every entry on its bucket: `calib_time_ns` = entry time − bucket position.
 
@@ -9,74 +9,32 @@ Method and results: SBND timing tech note (SBN-doc-XXXXX, TODO), Sec. "RWM Calib
 ```
 calibration/
   calibration.ipynb         ntuple → calibration CSV (one per run)
-  overview.ipynb            σ, σR − σL, period, intercept per time chunk vs time (tech note Fig. 26)
-  segmentation.ipynb        per-segment σ / σR − σL and stacked bunch (tech note Figs. 27-28, Tab. 5)
+  overview.ipynb            σ, σR − σL, period, intercept per time chunk vs time (tech note Fig. calib_results_overview)
+  segmentation.ipynb        per-segment σ / σR − σL and stacked bunch (tech note Figs. calib_results_segments_run{1,2}, Tabs. segments / no_segment, App. "Time Chunks")
   apply_calibration.ipynb   how to apply the calibration CSV to an uncalibrated ntuple, step by step
-lib/
-  calib_fit_helpers.py      ntuple loader, chunking, bucket finding, period / σ / skewness fits, CSV columns
-  run_table.py              run table, run groups and splits
-  event_timestamps_run1.py  Run 1 registry: hard boundaries, bad runs, segments, chunk labels (+ figure markers)
-  event_timestamps_run2.py  Run 2 registry (same layout)
-  registry.py               window / label logic shared by the two registries
-  stacking.py               figures: CSV loader, entry → bucket assignment, stacked-bunch fit
-  plot_helpers.py           figures: style, segment colours, per-chunk series
-  paths.py                  input / output paths (`set_paths`), CSV writer
+  lib/
+    calib_fit_helpers.py      ntuple loader, chunking, bucket finding, period / σ / skewness fits, CSV columns
+    run_table.py              run table, run groups and splits
+    event_timestamps_run1.py  Run 1 registry: hard boundaries, bad runs, segments, chunk labels (+ figure markers)
+    event_timestamps_run2.py  Run 2 registry (same layout)
+    registry.py               window / label logic shared by the two registries
+    stacking.py               figures: CSV loader, entry → bucket assignment, stacked-bunch fit
+    plot_helpers.py           figures: style, segment colours (+ black for unstable), per-chunk series
+    overview.py               figures: calibration outputs vs time, beam-condition markers (also used by true_bucket/sbnd_vs_ad)
+    tables.py                 tech note tables: segments, time chunks (LaTeX)
+    paths.py                  input / output paths (`set_paths`), CSV writer
 ```
 
-## Inputs
+## Inputs, setup, run
 
-| Input | What | Set in |
-|---|---|---|
-| Run 1 ntuple | `TimingCalibAna` module v2, tree `timingcalib/timingCalibTree` (`run1_timing_calib_ntuple.root`, 1.7 GB) | `NTUPLE` in the Setup cell |
-| Run 2 ntuple | same, Run 2 (`run2_timing_calib_ntuple.root`, 1.3 GB) | `NTUPLE` in the Setup cell |
+Root README: data ntuples (`config.NTUPLE`), run order, time and memory. Outputs go to `OUT_DIR/calibration/`:
 
-- Any readable path works (local or Fermilab); the input files are never written to
-
-## Data on Fermilab
-
-`/pnfs/sbnd/persistent/users/lnguyen/RWM_Calibration/`:
-
-| File | What | md5 |
-|---|---|---|
-| `run1_timing_calib_ntuple.root` | Run 1 input ntuple (1.7 GB) | `ee97140b68395c09360ca5ece60dff20` |
-| `run2_timing_calib_ntuple.root` | Run 2 input ntuple (1.3 GB) | `85b9ce86b14592f0d08889a36c015225` |
-| `run1_calibration.csv` | Run 1 calibration CSV = `calibration.ipynb` output `run1/sbnd_fine_calibration.csv` from these ntuples | `453ec593118348123679625110a22eda` |
-| `run2_calibration.csv` | Run 2 calibration CSV (same, Run 2) | `4df0b9da6c8441507e68dcb96362e6b0` |
-
-- The calibration CSVs are the ones used in the tech note; to apply them directly, point `CALIB_CSV` in `apply_calibration.ipynb` at them
-- How the ntuples were made (module, release, input datasets): `calibration/calibration.ipynb`, Setup › "Where the Input Ntuples Come From"
-
-## Environment
-
-Python 3.10: `pip install -r requirements.txt`
-
-## Run
-
-First set the paths at the top of each notebook's Setup cell ("Set these paths"):
-
-| Notebook | Paths |
+| Notebook | Writes |
 |---|---|
-| `calibration`, `segmentation`, `apply_calibration` | `NTUPLE` = your copy of the two ntuples; `CALIB_DIR` = output folder |
-| `overview` | `CALIB_DIR` |
-
-- `NTUPLE` is a placeholder (`/path/to/…`) and must be set; `CALIB_DIR` defaults to `<repo>/output` and must be the same in all four
-- Then:
-
-```bash
-cd calibration
-for nb in calibration overview segmentation apply_calibration; do
-    jupyter nbconvert --to notebook --execute --inplace $nb.ipynb
-done
-```
-
-| Notebook | Time | Peak RAM | Writes |
-|---|---|---|---|
-| `calibration` | ~2.5 min (first run: builds the entry caches) | 2.2 GB | `CALIB_DIR/run{1,2}/sbnd_fine_calibration.csv` + `*_lean.pkl` caches |
-| `overview` | ~10 s | 0.3 GB | `CALIB_DIR/figures/calib_results_overview.png` |
-| `segmentation` | ~15 s | 1.2 GB | `CALIB_DIR/figures/calib_results_segments_run{1,2}.png` |
-| `apply_calibration` | ~15 s | 1.6 GB | nothing (table in memory) |
-
-Run order: `calibration` first; the other three read its CSVs (`segmentation` and `apply_calibration` also read the ntuples).
+| `calibration` | `run{1,2}/sbnd_fine_calibration.csv` + `*_lean.pkl` entry caches |
+| `segmentation` | `figures/calib_results_segments_run{1,2}.png`; `tables/tables_segments.tex`, `tables/appendix_chunks.tex` (tech note Tabs. segments / no_segment, App. "Time Chunks") |
+| `overview` | `figures/calib_results_overview.png` |
+| `apply_calibration` | nothing (table in memory) |
 
 ## Output: `sbnd_fine_calibration.csv` (one per run)
 
@@ -97,11 +55,5 @@ How to apply it to an uncalibrated ntuple: `apply_calibration.ipynb`.
 
 ## Changing the calibration
 
-- Time-chunk boundaries, bad runs, segments, chunk labels: `lib/event_timestamps_run{1,2}.py` (`FINE_SPLITS`, `BAD_RUNS`, `SEGMENTS`, `CHUNK_NOTES`), then rerun `calibration.ipynb`
+- Time-chunk boundaries, bad runs, segments, chunk labels: `lib/event_timestamps_run{1,2}.py`; segment names and colours: `common/segments.py` (`FINE_SPLITS`, `BAD_RUNS`, `SEGMENTS`, `CHUNK_NOTES`), then rerun `calibration.ipynb`
 - Chunk size and fit settings: Setup cell of `calibration.ipynb` and the constants at the top of `lib/calib_fit_helpers.py`
-
-## TODO
-
-- **Incomplete production:** The data processed for this tech note had failed jobs, so about 2 % of entries are missing.
-- **Production Run 2A:** Data from 31-Oct-2025 to 24-Jan-2026 (runs 19683–19854) are not processed yet. They need to be calibrated and segmented once processed.
-- **Next production release:** This calibration is for release `v10_14_02_10`. Remake it for the next production release.

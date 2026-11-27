@@ -1,6 +1,6 @@
 """Time chunks and segments from the calibration CSV, the traces in them, and the per-segment inputs of the extraction.
 
-- Calibration CSV (SBND_RWM_CALIBRATION, one per run): one row per time chunk (start, end, period, segment number, segment status, skip reason)
+- Calibration CSV (`calibration/` output, one per run): one row per time chunk (start, end, period, segment number, segment status, skip reason)
 - `SEGMENT_NAMES`: segment number → name; the extraction uses the stable segments `ad_response.SEGMENTS` (Run 1 Before Rotation B is unstable)
 - A trace enters a segment if it is good (`qc`), unclipped and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
 """

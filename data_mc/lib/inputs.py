@@ -77,7 +77,7 @@ def md5(path):
 
 
 def calibration(run):
-    """Fitted rows of the run's calibration CSV (SBND_RWM_CALIBRATION `load_calibration`; row = `calib_chunk`)."""
+    """Fitted rows of the run's calibration CSV (`calibration/lib` `load_calibration`; row = `calib_chunk`)."""
     stacking, _, _ = calib_repo()
     return stacking.load_calibration(CALIB_CSV[run])
 
@@ -93,7 +93,7 @@ def _entry_vars(run):
 
 
 def data_entries(run, rebuild=False):
-    """Every entry of the run's ntuple with a corrected flash and a good RWM timestamp: applied calibration (SBND_RWM_CALIBRATION
+    """Every entry of the run's ntuple with a corrected flash and a good RWM timestamp: applied calibration (`calibration/lib`
     `apply_to_tree`) + `PRESEL_COLS` + `CORR_COLS` + `PLOT_COLS`, joined by `KEY`; cached in `OUT/run<run>/data_entries.pkl`, rebuilt when the CSV md5, the
     ntuple mtime or the columns change.
     - `calib_chunk` (row of `calibration`), `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` (= entry time − bucket position)
@@ -120,7 +120,7 @@ def data_entries(run, rebuild=False):
 
 
 def segment_number(run, seg):
-    """Segment name → CSV `segment` number (SBND_RWM_CALIBRATION registry)."""
+    """Segment name → CSV `segment` number (`calibration/lib` registry)."""
     return calib_repo()[2][run].SEGMENT_NUMBER[seg]
 
 
