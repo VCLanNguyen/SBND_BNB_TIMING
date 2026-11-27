@@ -14,7 +14,7 @@ from matplotlib.ticker import FormatStrFormatter
 import inputs
 from common.segments import SEGMENTS, SEG_NAMES
 from figures import FULL, RC, SEG_COLORS
-from steps import BIN_W, c1_fit, fit_bins
+from steps import BIN_W, c1_fit, fit_bins, mc_with_b
 
 SEGS = {run: {s: SEG_NAMES[s] for r, s in SEGMENTS if r == run} for run in (1, 2)}   # stable segments, tech note names
 SEG_LABELS = {1: {s: SEG_NAMES[s] + (' (Unstable)' if s == 'before_b' else '') for s in ('before_a', 'before_b', 'before_c', 'during', 'after')},
@@ -44,16 +44,21 @@ def dyn_groups(x, n, x0, sc):
     return sorted(groups)
 
 
-def compare(p):
-    """Data vs MC of one segment (`steps.prepare` output) → dict(e (edges), xc, wr (width / `BIN_W`), nG, mG (MC, area-normalised), vG (MC stat.
-    variance), chi2 = (Σ (nG − mG)² / (max(nG, 1) + vG), bins))."""
+def _binning(p):
+    """Fine bins of the comparison (`fit_bins`), their groups (`dyn_groups` on the data core) and the data counts per fine bin."""
     e = fit_bins(p['P'])
     x = (e[:-1] + e[1:]) / 2
     nS = np.histogram(p['data_final'], e)[0].astype(float)
+    f = c1_fit(p['data_final'], p['P'])
+    return e, dyn_groups(x, nS, f['mu'], f['s']), nS
+
+
+def compare(p):
+    """Data vs MC of one segment (`steps.prepare` output) → dict(e (edges), xc, wr (width / `BIN_W`), nG, mG (MC, area-normalised), vG (MC stat.
+    variance), chi2 = (Σ (nG − mG)² / (max(nG, 1) + vG), bins))."""
+    e, G, nS = _binning(p)
     mR = np.histogram(p['mc_final'], e)[0].astype(float)
     s = nS.sum() / mR.sum()
-    f = c1_fit(p['data_final'], p['P'])
-    G = dyn_groups(x, nS, f['mu'], f['s'])
     eG = np.array([e[g[0]] for g in G] + [e[G[-1][-1] + 1]])
     nG = np.array([nS[g].sum() for g in G])
     mG = np.array([mR[g].sum() for g in G]) * s
@@ -62,16 +67,47 @@ def compare(p):
                 chi2=(float(np.sum((nG - mG) ** 2 / (np.maximum(nG, 1) + vG))), len(nG)))
 
 
+def b_band(p_cmp, p, V, post=None, log=print):
+    """MC error from the true bucket b, per comparison bin of `compare(p_cmp)` (MC area-normalised to the data): the MC of `prepare` dict p
+    redone with each b of the true bucket error variants V (`inputs.true_bucket_variants`, same random numbers, `steps.mc_with_b`, then
+    `post` = e.g. the bias correction of the MC), Δ to the MC with the reference b; per error group the largest |Δ| (window: larger side),
+    statistics = std over the bootstrap b, time = scatter between the time-slice b beyond statistics; all in quadrature (no ripple term)
+    → dict(total, <group>: per-bin error)."""
+    e, G, nS = _binning(p_cmp)
+    post = post or (lambda t: t)
+
+    def mg(ff):
+        mR = np.histogram(post(mc_with_b(p, V['tt'], ff)), e)[0].astype(float)
+        return np.array([mR[g].sum() for g in G]) * nS.sum() / mR.sum()
+    m0 = mg(V['ref'])
+    grp = {}
+    for g, ff in zip(V['var_group'], V['var']):
+        grp.setdefault(str(g), []).append(np.abs(mg(ff) - m0))
+    E = {g: np.max(a, 0) for g, a in grp.items()}
+    E['window'] = np.maximum(E.pop('window lo', 0.0), E.pop('window hi', 0.0))
+    E['stat'] = np.array([mg(ff) for ff in V['boot']]).std(0)
+    ms = np.array([mg(ff) for ff in V['slc']])
+    E['time'] = np.sqrt(np.maximum(ms.var(0, ddof=1) - np.mean(E['stat'][None, :] ** 2 / V['slc_frac'][:, None], 0), 0.0))
+    total = np.sqrt(sum(x ** 2 for x in E.values()))
+    log(f"Run {p['run']} {p['seg']}: true bucket band {len(V['var'])} variants, {len(V['boot'])} bootstrap, {len(V['slc'])} time slices; "
+        f"largest relative error {np.max(total / np.maximum(m0, 1)):.3f}")
+    return dict(total=total, **E)
+
+
 def _edge(e, v):
     return np.append(v[0], v)                               # values on the bin edges for fill_between(step='pre')
 
 
 def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
-    """Density (top: data points, MC, MC stat. band grey) and Data/MC (bottom) of one `compare` result; χ² as a legend line."""
+    """Density (top: data points, MC, true bucket error band (`a['band']`, if set; shaded) and MC stat. (grey)) and Data/MC (bottom; band hatched)
+    of one `compare` result; χ² (statistical errors only) as a legend line."""
     au = a['wr'] * a['nG'].sum()
     e = a['e']
     m, eM = a['mG'] / au, np.sqrt(a['vG']) / au
     pt = dict(fmt='o', ms=2, lw=0.6, color='black', zorder=10)
+    if 'band' in a:
+        eB = a['band'] / au
+        ax_d.fill_between(e, _edge(e, m - eB), _edge(e, m + eB), step='pre', color=c, alpha=0.3, lw=0, label='True bucket unc.')
     ax_d.fill_between(e, _edge(e, m - eM), _edge(e, m + eM), step='pre', color='grey', alpha=0.5, lw=0, label='MC stat.')
     ax_d.stairs(m, e, color=c, lw=1.0, label='MC')
     ax_d.errorbar(a['xc'], a['nG'] / au, np.sqrt(a['nG']) / au, label='Data', **pt)
@@ -81,9 +117,12 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
     ax_d.set_ylabel('Density [a.u.]')
     ax_d.tick_params(labelbottom=False)
     h, l = ax_d.get_legend_handles_labels()
-    o = [l.index(n) for n in ('Data', 'MC', 'MC stat.')] + [next(i for i, t in enumerate(l) if t.startswith('$\\chi'))]
+    o = [l.index(n) for n in ('Data', 'MC', 'True bucket unc.', 'MC stat.') if n in l] + [next(i for i, t in enumerate(l) if t.startswith('$\\chi'))]
     ax_d.legend([h[i] for i in o], [l[i] for i in o], loc='upper left', fontsize=5, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
     rM = np.sqrt(a['vG']) / a['mG']
+    if 'band' in a:
+        rB = a['band'] / a['mG']
+        ax_r.fill_between(e, 1 - _edge(e, rB), 1 + _edge(e, rB), step='pre', facecolor='none', edgecolor=c, hatch='//////', lw=0)
     ax_r.fill_between(e, 1 - _edge(e, rM), 1 + _edge(e, rM), step='pre', color='grey', alpha=0.4, lw=0)
     ax_r.errorbar(a['xc'], a['nG'] / a['mG'], np.sqrt(a['nG']) / a['mG'], xerr=np.diff(e) / 2, **pt)
     ax_r.axhline(1, color='k', lw=0.6)

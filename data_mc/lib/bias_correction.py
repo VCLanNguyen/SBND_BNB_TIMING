@@ -379,9 +379,19 @@ def corrected(p, d_seg, mc_seg, data_cells, mc_cells):
     out = dict(p)
     for key, df, cells, seg in (('data_final', d_seg, data_cells, f"{p['run']}|{p['seg']}"), ('mc_final', mc_seg, mc_cells, 'all')):
         assert len(df) == len(p[key]), f'{key}: {len(df)} slices vs {len(p[key])}'
-        V = values(df)
-        ok = np.isfinite(V['pp']) & np.isfinite(V['ph'])
-        V = {v: a[ok] for v, a in V.items()}
-        t = c2_fold(p[key][ok] - shift(*cells, V, df['flash_tpc'].values.astype(int)[ok], np.full(ok.sum(), seg)), p['P'])
-        out[key] = c2_fold(t - c1_fit(t, p['P'])['mu'], p['P'])
+        out[key] = corrector(df, cells, seg, p['P'])(p[key])
     return out
+
+
+def corrector(df, cells, seg, P):
+    """The bias correction of one sample (rows `df` in time order, cells (tab, off), segment label) as a function of its Step C2 times:
+    t ↦ slices with both propagation times, t − `shift`, then Steps C1 and C2 again (as `corrected`; the shift is computed once)."""
+    V = values(df)
+    ok = np.isfinite(V['pp']) & np.isfinite(V['ph'])
+    V = {v: a[ok] for v, a in V.items()}
+    sh = shift(*cells, V, df['flash_tpc'].values.astype(int)[ok], np.full(ok.sum(), seg))
+
+    def f(t):
+        t = c2_fold(t[ok] - sh, P)
+        return c2_fold(t - c1_fit(t, P)['mu'], P)
+    return f

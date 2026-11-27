@@ -4,7 +4,7 @@
 - `data_entries`: the Sec. 6 applied calibration (`calibration/lib` (its `load_raw_df` + `apply_to_tree` on its calibration CSV) joined by entry key
   to the preselection and bias correction variables read from the same ntuple; cached per run (`OUT/run{1,2}/data_entries.pkl`)
 - `mc_slices`: MC slices with a corrected flash from the module ntuple, truth match, the true ν time legs and the bias correction variables
-- `true_bucket`: b per segment from the Sec. 7 output `true_bucket_density.npz`
+- `true_bucket`: b per segment from the Sec. 7 output `true_bucket_density.npz`; `true_bucket_variants`: b of its error variants (MC error band)
 """
 import hashlib
 import json
@@ -29,6 +29,7 @@ RWM_MAX_UINT64 = np.iinfo(np.uint64).max
 NTUPLE = {1: None, 2: None}     # data ntuple per run
 CALIB_CSV = {1: None, 2: None}  # calibration CSV per run (Sec. 6 output)
 TRUE_BUCKET = None              # Sec. 7 output `true_bucket_density.npz`
+TRUE_BUCKET_VARIANTS = None     # Sec. 7 output `true_bucket_variants.npz` (b of the error variants)
 MC_TREE = None                  # MC module ntuple
 OUT = f'{ROOT}/output'
 FIGURES = f'{OUT}/figures'
@@ -40,14 +41,15 @@ def _need(p, what):
     return os.path.abspath(p)
 
 
-def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out=None):
+def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out=None, true_bucket_variants=None):
     """Input paths (any readable path, local or Fermilab; never written to) and output folder (default `<repo>/output`; creates
     `out/run1`, `out/run2`, `out/figures`)."""
-    global TRUE_BUCKET, MC_TREE, OUT, FIGURES
+    global TRUE_BUCKET, TRUE_BUCKET_VARIANTS, MC_TREE, OUT, FIGURES
     for run in (1, 2):
         NTUPLE[run] = _need(ntuple[run], f'Run {run} ntuple')
         CALIB_CSV[run] = _need(calib_csv[run], f'Run {run} calibration CSV')
     TRUE_BUCKET = _need(true_bucket, 'true bucket density')
+    TRUE_BUCKET_VARIANTS = _need(true_bucket_variants, 'true bucket variants') if true_bucket_variants else None
     MC_TREE = _need(mc_tree, 'MC ntuple')
     OUT = os.path.abspath(out) if out else OUT
     FIGURES = f'{OUT}/figures'
@@ -145,3 +147,10 @@ def true_bucket(run, seg):
     """b of the segment from `TRUE_BUCKET`: (tt [ns, from the mode], ff normalised to 1, P [ns])."""
     with np.load(TRUE_BUCKET) as z:
         return z[f'{run}|{seg}|tt'], z[f'{run}|{seg}|ff'], float(z[f'{run}|{seg}|P'])
+
+
+def true_bucket_variants(run, seg):
+    """b of the true bucket error variants of the segment (Sec. 7 `errors.ipynb`, `TRUE_BUCKET_VARIANTS`), all on one grid tt (mode of the
+    reference at 0): dict(tt, ref, var [variant, tt], var_group (error group per variant), boot [resample, tt], slc [time slice, tt], slc_frac)."""
+    with np.load(TRUE_BUCKET_VARIANTS) as z:
+        return {n: z[f'{run}|{seg}|{n}'] for n in ('tt', 'ref', 'var', 'var_group', 'boot', 'slc', 'slc_frac')}

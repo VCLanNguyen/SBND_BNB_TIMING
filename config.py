@@ -21,6 +21,7 @@ OUT_DIR = f'{ROOT}/output'                                 # every notebook writ
 # ===== Products of earlier sections (default: this repo's output) =====
 CALIB_CSV = {run: f'{OUT_DIR}/calibration/run{run}/sbnd_fine_calibration.csv' for run in (1, 2)}   # Sec. 6 → Secs. 7, 8
 TRUE_BUCKET = f'{OUT_DIR}/true_bucket/true_bucket_density.npz'                                      # Sec. 7 → Sec. 8
+TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'                           # Sec. 7 → Sec. 8 (MC error band from b)
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
 SHIPPED_MD5 = {'CALIB_CSV 1': '453ec593118348123679625110a22eda', 'CALIB_CSV 2': '4df0b9da6c8441507e68dcb96362e6b0',
@@ -43,7 +44,7 @@ def _md5(path):
 
 
 def show(*names):
-    """Print the paths of `names` (any of NTUPLE, MC_TREE, AD_STORE, CALIB_CSV, TRUE_BUCKET, OUT_DIR); products are md5-checked against
+    """Print the paths of `names` (any of NTUPLE, MC_TREE, AD_STORE, CALIB_CSV, TRUE_BUCKET, TRUE_BUCKET_VARIANTS, OUT_DIR); products are md5-checked against
     `SHIPPED_MD5`, missing inputs raise."""
     for name in names:
         value = globals()[name]

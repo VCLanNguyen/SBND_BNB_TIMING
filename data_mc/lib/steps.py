@@ -4,6 +4,7 @@
 - Truth-matched slices: M1 `m1_match`, M2 `m2_true_bucket`, M3 `tdc_box`
 - Unmatched slices: U1 `u1_cosmic` (f_cos = 1), U2 `tdc_box` (own seed)
 - Data and MC: C1 `c1_fit` (Gaussian + flat inside ± `CORE_N` σ, fitted mean subtracted), C2 `c2_fold` (modulo P into [−P/2, P/2))
+- `mc_with_b`: the MC of `prepare` with another b (same random numbers), for the true bucket error band
 """
 import numpy as np
 from scipy.optimize import curve_fit
@@ -140,3 +141,10 @@ def prepare(run, seg, d, m, u, comb, P, tt, ff, seg_number):
     p['data_final'] = c2_fold(p['data_time'] - p['c1_data']['mu'], P)          # C2
     p['mc_final'] = c2_fold(p['mc_time'] - p['c1_mc']['mu'], P)
     return p
+
+
+def mc_with_b(p, tt, ff):
+    """MC Steps M2 → C2 of `prepare` (dict p) with another b (grid tt, density ff) and the same random numbers → MC times after Step C2."""
+    matched = p['T'] - p['t_b'] + m2_true_bucket(len(p['T']), tt, ff) + p['box']
+    t = np.concatenate([matched, p['mc_time'][p['mc_is_cosmic']]])
+    return c2_fold(t - c1_fit(t, p['P'], ref=mc_peak(matched))['mu'], p['P'])
