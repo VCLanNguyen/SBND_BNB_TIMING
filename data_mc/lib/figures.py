@@ -8,11 +8,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
-from steps import CORE_N, COSMIC_FRAC_MIN, MC_P, c2_fold
+from steps import CORE_N, MC_P, c2_fold
 
-from common.segments import SEG_COLORS
-from common.style import FULL, RC as _RC
-RC = {**_RC, 'hatch.linewidth': 0.5}                        # tech note rcParams + thin hatches
+from common.style import FULL, RC, DPI
 CA = 'tab:purple'                                           # added draws (t_b', δ_TDC)
 G = 'grey'                                                  # references
 W = (-10, 10)
@@ -39,15 +37,17 @@ def step(name, panels, log=False, widths=None):
         title, draw, xl = pn[:3]
         yl = pn[3] if len(pn) > 3 else 'Density [1/ns]'
         mx = draw(a)
-        a.set(title=title, xlabel=xl, ylabel=yl, ylim=(0, 1.45 * mx))
-        if log or a.get_yscale() == 'log':
+        a.set(title=title, xlabel=xl, ylabel=yl)
+        if not (log or a.get_yscale() == 'log'):
+            a.set_ylim(0, 1.45 * mx)
+        else:
             a.set(yscale='log', ylim=(0.5, 20 * mx) if yl.startswith('Slices') else (1e-4, 300 * mx) if yl.startswith('Fraction') else (1e-5, 20 * mx))
         a.title.set_size(8)
         a.grid(alpha=0.3)
         a.legend(loc='upper right', fontsize=5, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
     fig.tight_layout(w_pad=1.0)
     path = f'{inputs.FIGURES}/results_mc_build_{name}.png'
-    fig.savefig(path, dpi=300, bbox_inches='tight')
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     return path
 
@@ -168,6 +168,6 @@ def fig_c2(p):
     a.legend([h[i] for i in o], [l[i] for i in o], loc='upper right', fontsize=5, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
     fig.tight_layout()
     path = f'{inputs.FIGURES}/results_mc_build_c2.png'
-    fig.savefig(path, dpi=300, bbox_inches='tight')
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     return path

@@ -3,13 +3,12 @@
 - Inputs: one TimingCalibAna ntuple per run, any readable path (local or Fermilab, e.g. /exp/sbnd/data/...);
   set by `set_paths` (calibration notebook, Setup)
 - Outputs: `OUT/run1/`, `OUT/run2/` = calibration CSV `sbnd_fine_calibration.csv` + lean-entry cache
-- CSV output: `write_csv(df, path)` -- one timestamp format everywhere (pandas `to_csv` picks it per chunk of rows)
+- CSV output: `write_csv(df, path)` (`common/io.py`): one timestamp format everywhere
 """
 import os
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
+from common.io import write_csv  # noqa: F401  (paths.write_csv in the notebooks)
 
 ROOT = str(Path(__file__).resolve().parents[1])
 
@@ -21,7 +20,7 @@ RUN2_SBND = f'{OUT}/run2'
 
 
 def set_paths(ntuple, out=None):
-    """`ntuple` = {run: path of the run's ntuple}; `out` = output folder (default `<repo>/output`); creates `out/run1`, `out/run2`."""
+    """`ntuple` = {run: path of the run's ntuple}; `out` = output folder (default `<section>/output`; the notebooks pass `config.out(<section>)`); creates `out/run1`, `out/run2`."""
     global OUT, RUN1_SBND, RUN2_SBND
     for run, p in ntuple.items():
         if not p or not os.path.isfile(p):
@@ -31,17 +30,3 @@ def set_paths(ntuple, out=None):
     RUN1_SBND, RUN2_SBND = f'{OUT}/run1', f'{OUT}/run2'
     for d in (RUN1_SBND, RUN2_SBND):
         os.makedirs(d, exist_ok=True)
-
-
-def write_csv(df, path):
-    """`df.to_csv(path, index=False)` with every datetime column (datetime64 or object of Timestamps) as 'YYYY-MM-DD HH:MM:SS.fffffffff',
-    empty for NaT; other columns unchanged."""
-    out = df.copy()
-    for c in out.columns:
-        s = out[c]
-        if s.dtype == object and len(s.dropna()) and s.dropna().map(lambda v: isinstance(v, pd.Timestamp)).all():
-            s = pd.to_datetime(s)
-        if pd.api.types.is_datetime64_any_dtype(s):
-            txt = np.char.replace(np.datetime_as_string(s.values.astype('datetime64[ns]'), unit='ns'), 'T', ' ')
-            out[c] = np.where(s.isna().values, '', txt)
-    out.to_csv(path, index=False)

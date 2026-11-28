@@ -6,7 +6,6 @@
 - `mc_slices`: MC slices with a corrected flash from the module ntuple, truth match, the true ν time legs and the bias correction variables
 - `true_bucket`: b per segment from the Sec. 7 output `true_bucket_density.npz`; `true_bucket_variants`: b of its error variants (MC error band)
 """
-import hashlib
 import json
 import os
 import sys
@@ -15,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import uproot
+
+from common.io import md5
 
 ROOT = str(Path(__file__).resolve().parents[1])
 CALIB_LIB = str(Path(__file__).resolve().parents[2] / 'calibration' / 'lib')   # Sec. 6 lib: applies the calibration
@@ -42,14 +43,14 @@ def _need(p, what):
 
 
 def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out=None, true_bucket_variants=None):
-    """Input paths (any readable path, local or Fermilab; never written to) and output folder (default `<repo>/output`; creates
-    `out/run1`, `out/run2`, `out/figures`)."""
+    """Input paths (any readable path, local or Fermilab; never written to) and output folder (default `<section>/output`; creates
+    `out/run1`, `out/run2`, `out/figures`); `true_bucket` None: data and MC only (the s² tune of `true_bucket/`)."""
     global TRUE_BUCKET, TRUE_BUCKET_VARIANTS, MC_TREE, OUT, FIGURES
     for run in (1, 2):
         NTUPLE[run] = _need(ntuple[run], f'Run {run} ntuple')
         CALIB_CSV[run] = _need(calib_csv[run], f'Run {run} calibration CSV')
-    TRUE_BUCKET = _need(true_bucket, 'true bucket density')
-    TRUE_BUCKET_VARIANTS = _need(true_bucket_variants, 'true bucket variants') if true_bucket_variants else None
+    TRUE_BUCKET = _need(true_bucket, 'true bucket density') if true_bucket else None
+    TRUE_BUCKET_VARIANTS = _need(true_bucket_variants, 'true bucket variants') if true_bucket else None
     MC_TREE = _need(mc_tree, 'MC ntuple')
     OUT = os.path.abspath(out) if out else OUT
     FIGURES = f'{OUT}/figures'
@@ -68,18 +69,12 @@ def calib_repo():
     return stacking, calib_fit_helpers, {1: event_timestamps_run1, 2: event_timestamps_run2}
 
 
-def md5(path):
-    h = hashlib.md5()
-    with open(path, 'rb') as f:
-        for b in iter(lambda: f.read(1 << 24), b''):
-            h.update(b)
-    return h.hexdigest()
-
-
 def calibration(run):
-    """Fitted rows of the run's calibration CSV (`calibration/lib` `load_calibration`; row = `calib_chunk`)."""
-    stacking, _, _ = calib_repo()
-    return stacking.load_calibration(CALIB_CSV[run])
+    """Fitted rows of the run's calibration CSV (`calibration/lib` `load_calibration`; row = `calib_chunk`), read once per path."""
+    if (run, CALIB_CSV[run]) not in _CALIB:
+        stacking, _, _ = calib_repo()
+        _CALIB[(run, CALIB_CSV[run])] = stacking.load_calibration(CALIB_CSV[run])
+    return _CALIB[(run, CALIB_CSV[run])].copy()
 
 
 def _entry_vars(run):
@@ -92,6 +87,11 @@ def _entry_vars(run):
     return pd.concat(parts, ignore_index=True).drop_duplicates(KEY)
 
 
+def _read_json(p):
+    with open(p) as f:
+        return json.load(f)
+
+
 def data_entries(run, rebuild=False):
     """Every entry of the run's ntuple with a corrected flash and a good RWM timestamp: applied calibration (`calibration/lib`
     `apply_to_tree`) + `PRESEL_COLS` + `CORR_COLS` + `PLOT_COLS`, joined by `KEY`; cached in `OUT/run<run>/data_entries.pkl`, rebuilt when the CSV md5, the
@@ -101,7 +101,7 @@ def data_entries(run, rebuild=False):
     """
     p, ps = f'{OUT}/run{run}/data_entries.pkl', f'{OUT}/run{run}/data_entries.json'
     stamp = dict(csv_md5=md5(CALIB_CSV[run]), ntuple=NTUPLE[run], ntuple_mtime=os.path.getmtime(NTUPLE[run]), columns=PRESEL_COLS + CORR_COLS + PLOT_COLS)
-    if not rebuild and os.path.exists(p) and os.path.exists(ps) and json.load(open(ps)) == stamp:
+    if not rebuild and os.path.exists(p) and os.path.exists(ps) and _read_json(ps) == stamp:
         return pd.read_pickle(p)
     stacking, cfh, _ = calib_repo()
     db = calibration(run)
@@ -115,7 +115,8 @@ def data_entries(run, rebuild=False):
     d['segment'] = pd.array(np.where(ok, db['segment'].reindex(d['calib_chunk']).values, pd.NA), dtype='Int64')
     d['bucket_index'] = d['calib_bucket'] - np.where(ok, db['window_offset'].reindex(d['calib_chunk']).values, np.nan)
     d.reset_index(drop=True).to_pickle(p)
-    json.dump(stamp, open(ps, 'w'))
+    with open(ps, 'w') as f:
+        json.dump(stamp, f)
     return d
 
 

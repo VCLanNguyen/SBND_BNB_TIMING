@@ -59,7 +59,8 @@ def table(run, rows):
 
 def load(csv_path):
     """Rows of a calibration CSV (dicts of strings), in time order."""
-    return sorted(csv.DictReader(open(csv_path)), key=lambda r: r['start'])
+    with open(csv_path) as f:
+        return sorted(csv.DictReader(f), key=lambda r: r['start'])
 
 
 def segment_summary(seg_df):

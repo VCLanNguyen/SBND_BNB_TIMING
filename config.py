@@ -5,8 +5,9 @@
   `CALIB_CSV` / `TRUE_BUCKET` to the shipped copies (README: Inputs)
 - Every notebook Setup calls `show(...)`: prints each path it uses and warns when a product's md5 differs from the shipped one
 """
-import hashlib
 import os
+
+from common.io import md5
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -35,14 +36,6 @@ def out(section):
     return d
 
 
-def _md5(path):
-    h = hashlib.md5()
-    with open(path, 'rb') as f:
-        for b in iter(lambda: f.read(1 << 24), b''):
-            h.update(b)
-    return h.hexdigest()
-
-
 def show(*names):
     """Print the paths of `names` (any of NTUPLE, MC_TREE, AD_STORE, CALIB_CSV, TRUE_BUCKET, TRUE_BUCKET_VARIANTS, OUT_DIR); products are md5-checked against
     `SHIPPED_MD5`, missing inputs raise."""
@@ -57,6 +50,6 @@ def show(*names):
                 raise FileNotFoundError(f'{label} not found: {p!r} -- set it in config.py (README: Inputs)')
             note = ''
             if label in SHIPPED_MD5:
-                m = _md5(p)
+                m = md5(p)
                 note = '  md5 = shipped' if m == SHIPPED_MD5[label] else f'  WARNING md5 {m} != shipped {SHIPPED_MD5[label]}'
             print(f'{label:13s} {p}{note}')

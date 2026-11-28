@@ -2,14 +2,13 @@
 
 - Inputs: `STORE[run]` = folder of the stored raw RWM traces (one `run_<DAQ run>.npz` per DAQ run); `CALIB[run]` = calibration CSV of the run
   (`sbnd_fine_calibration.csv` from `calibration/`: time chunks, periods, segments); `INPUTS` = small inputs shipped with the repo
-- Outputs: `OUT` (default `<repo>/output`): `OUT/run{1,2}/` = Step 1 trace fits, `OUT/` = extraction products (`out_file`)
-- CSV output: `write_csv(df, path)` -- one timestamp format everywhere (pandas `to_csv` picks it per chunk of rows)
+- Outputs: `OUT` (default `<section>/output`; the notebooks pass `config.out(<section>)`): `OUT/run{1,2}/` = Step 1 trace fits, `OUT/` = extraction products (`out_file`)
+- CSV output: `write_csv(df, path)` (`common/io.py`): one timestamp format everywhere
 """
 import os
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
+from common.io import write_csv  # noqa: F401  (paths.write_csv in the notebooks)
 
 ROOT = str(Path(__file__).resolve().parents[1])
 INPUTS = f'{ROOT}/inputs'
@@ -20,7 +19,7 @@ OUT = f'{ROOT}/output'           # `set_paths(out=)`
 
 
 def set_paths(store=None, calib=None, out=None):
-    """`store` = {run: raw-trace store folder}, `calib` = {run: calibration CSV}, `out` = output folder (default `<repo>/output`);
+    """`store` = {run: raw-trace store folder}, `calib` = {run: calibration CSV}, `out` = output folder (default `<section>/output`; the notebooks pass `config.out(<section>)`);
     checks that the calibration CSVs exist, creates `out/run1`, `out/run2` (and the store folders, so a fetch can fill them)."""
     global OUT
     for run, p in (calib or {}).items():
@@ -47,19 +46,23 @@ def buckets_npz(run):
     return f'{OUT}/run{run}/trace_buckets.npz'
 
 
+PRODUCTS = dict(                                   # output files under OUT (`products`)
+    TERM='ad_term.npz',                            # Step 2: end-of-spill probes per AD config
+    TAILS='end_of_spill.npz',                      # Step 2: mean trace after the last bucket per AD config
+    WB='corrected_histograms.npz',                 # Step 2: per-bucket histograms of the corrected traces per segment
+    FITS='true_bucket_fits.pkl',                   # Steps 4-5: H, taps and group fits (b before s²)
+    DENS='true_bucket_density.npz',                # Step 6: true bucket b per segment
+    CSV='true_bucket.csv',                         # Step 6: values + errors per segment
+    COV='true_bucket_cov.npz',                     # Step 6: cross-segment covariance of the errors
+    VAR='true_bucket_variants.npz',                # Step 6: b of every error variant (Sec. 8 MC error band)
+    LOG='errors_progress.log')                     # progress of `errors.ipynb`
+
+
+def products():
+    """Output files (`PRODUCTS`) as attributes: `F = products()`, `F.DENS` = OUT/true_bucket_density.npz."""
+    from types import SimpleNamespace
+    return SimpleNamespace(**{k: out_file(v) for k, v in PRODUCTS.items()})
+
+
 def out_file(name):
     return f'{OUT}/{name}'
-
-
-def write_csv(df, path):
-    """`df.to_csv(path, index=False)` with every datetime column (datetime64 or object of Timestamps) as 'YYYY-MM-DD HH:MM:SS.fffffffff',
-    empty for NaT; other columns unchanged."""
-    out = df.copy()
-    for c in out.columns:
-        s = out[c]
-        if s.dtype == object and len(s.dropna()) and s.dropna().map(lambda v: isinstance(v, pd.Timestamp)).all():
-            s = pd.to_datetime(s)
-        if pd.api.types.is_datetime64_any_dtype(s):
-            txt = np.char.replace(np.datetime_as_string(s.values.astype('datetime64[ns]'), unit='ns'), 'T', ' ')
-            out[c] = np.where(s.isna().values, '', txt)
-    out.to_csv(path, index=False)

@@ -14,193 +14,16 @@ import numpy as np
 import pandas as pd
 import requests
 import urllib3
+import warnings
 from scipy.optimize import curve_fit
-from scipy.signal import find_peaks
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+from common.fit_primitives import (linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
+                                     line_terms, unwrap_bucket0)
+
 
 # edge buckets: partly filled buckets just outside the 81-window (Bucket Filling study)
 EDGE_MAX_BUCKETS = 2        # per side
 EDGE_MIN_OCCUPANCY = 0.1    # AD only: peak / median core amplitude (AD empty / partial dip)
-
-
-def linear(x, m, b):
-    return m*x + b
-
-
-def gaussian(x, H, a, x0, sigma):
-    return H + a * np.exp(-(x - x0)**2 / (2 * sigma**2))
-
-
-def asymmetric_gaussian(x, H, a, x0, sigma_left, sigma_right):
-    """Gaussian with `sigma_left` below x0, `sigma_right` above."""
-    sigma = np.where(x < x0, sigma_left, sigma_right)
-    return H + a * np.exp(-(x - x0) ** 2 / (2 * sigma ** 2))
-
-
-def find_dynamic_buckets(hist, centers, expected_n=81, min_distance=9, window=8):
-    """Find `expected_n` evenly spaced buckets in `hist`.
-    - Height-cut search over loosening steps; median spacing merges double detections
-    - Exactly `expected_n` found is kept only if evenly spaced (`_regular_spacing`), else the comb decides
-    - 84 RF buckets, 81 filled: weak satellites sit just outside, so one height cut fails at the margin
-    - Returns the `expected_n` contiguous comb grid points with the most counts (`_select_best_window`)
-    - No gap-fill: `_require_good_buckets` raises instead
-    """
-    noise = np.std(hist)
-
-    best_under = None
-    over = None
-    buckets = None
-
-    for step in [0.15, 0.2, 0.3, 0.5, 0.8, 1, 1.3, 1.5, 2, 2.5, 3]:
-        found, _ = find_peaks(hist, height=step*noise, distance=min_distance)
-        n = len(found)
-        if n == expected_n and buckets is None:
-            buckets = found
-        if n < expected_n:
-            if best_under is None or n > best_under[0]:
-                best_under = (n, found)
-        else:
-            # smallest over-detection: loose cuts add noise bumps (124 vs 82 real case)
-            if over is None or n < over[0]:
-                over = (n, found)
-
-    if buckets is None:
-        if over is not None:
-            buckets = over[1]
-        elif best_under is not None and best_under[0] >= 2:
-            buckets = best_under[1]
-        else:
-            return best_under[1] if best_under is not None else np.array([], dtype=int)
-
-    if len(buckets) < 2:
-        return buckets
-
-    # merge double detections of one peak
-    spacing_guess = np.median(np.diff(centers[buckets]))
-    merged = [buckets[0]]
-    for p in buckets[1:]:
-        if centers[p] - centers[merged[-1]] < 0.6 * spacing_guess:
-            if hist[p] > hist[merged[-1]]:
-                merged[-1] = p
-        else:
-            merged.append(p)
-    buckets = np.array(merged)
-
-    # an exact count can still be wrong: a missed bucket + a side bump (Run 2 run 20040, gaps 37 / 23 + 16 ns)
-    if len(buckets) == expected_n and _regular_spacing(centers[buckets]):
-        return buckets
-
-    comb = _select_best_window(hist, centers, buckets, expected_n, window)
-    if comb is not None:
-        return comb
-
-    # fallback: height-based trim
-    if len(buckets) > expected_n:
-        keep = np.argsort(hist[buckets])[::-1][:expected_n]
-        return np.array(sorted(buckets[keep]))
-    return buckets
-
-
-def _regular_spacing(positions, lo=0.6, hi=1.4):
-    """True if every gap between neighbouring `positions` is within [`lo`, `hi`] x the median gap."""
-    gaps = np.diff(positions)
-    med = np.median(gaps)
-    return bool(np.all((gaps >= lo * med) & (gaps <= hi * med)))
-
-
-def _select_best_window(hist, centers, buckets, expected_n, window, margin=4):
-    """Comb at the median spacing, `margin` grid points past each end; the `expected_n` contiguous grid points with the most counts, or None."""
-    spacing = np.median(np.diff(centers[buckets]))
-    if not np.isfinite(spacing) or spacing <= 0:
-        return None
-
-    grid = centers[buckets[0]] - margin * spacing + spacing * np.arange(
-        len(buckets) + 2 * margin)
-
-    points = []
-    for pos in grid:
-        nbhd = np.where(np.abs(centers - pos) < 0.4 * spacing)[0]
-        if len(nbhd) == 0:
-            continue
-        best = nbhd[np.argmax(hist[nbhd])]
-        count = hist[max(0, best - window):best + window].sum()
-        points.append((best, count))
-
-    if len(points) < expected_n:
-        return None
-
-    idxs = np.array([s[0] for s in points])
-    counts = np.array([s[1] for s in points], dtype=float)
-    window_sums = np.array([counts[i:i + expected_n].sum()
-                             for i in range(len(counts) - expected_n + 1)])
-    best_start = np.argmax(window_sums)
-    return idxs[best_start:best_start + expected_n]
-
-
-def _fit_gaussian_windowed(bins_mid, hist, raw_counts, guess, window_sigma, min_window_bins=8, poisson_weight=False):
-    """Gaussian fit, then refit within `window_sigma`·sigma of the center; returns (popt, pcov, mask).
-    - Keeps the bucket tails / histogram edge out of the fit; full fit if < `min_window_bins`
-    - Poisson weights from `raw_counts`, scaled to the density `hist`
-    """
-    if poisson_weight:
-        nz = raw_counts > 0
-        scale = np.median(hist[nz] / raw_counts[nz]) if nz.any() else 1.0
-        poisson_sigma = np.sqrt(np.clip(raw_counts, 1, None)) * scale
-        fit_kwargs = dict(sigma=poisson_sigma, absolute_sigma=True)
-    else:
-        fit_kwargs = {}
-    popt0, pcov0 = curve_fit(gaussian, bins_mid, hist, p0=guess, **fit_kwargs)
-    full_mask = np.ones(len(bins_mid), dtype=bool)
-    if not window_sigma:
-        return popt0, pcov0, full_mask
-
-    center0, sigma0 = popt0[2], abs(popt0[3])
-    mask = np.abs(bins_mid - center0) <= window_sigma * sigma0
-    if mask.sum() < min_window_bins:
-        return popt0, pcov0, full_mask
-
-    try:
-        w_kwargs = dict(sigma=poisson_sigma[mask], absolute_sigma=True) if poisson_weight else {}
-        popt_w, pcov_w = curve_fit(gaussian, bins_mid[mask], hist[mask],
-                                    p0=[guess[0], max(hist[mask]), center0, sigma0], **w_kwargs)
-        return popt_w, pcov_w, mask
-    except Exception:
-        return popt0, pcov0, full_mask
-
-
-def _fit_asym_gaussian(bins_mid, hist, raw_counts, mask, sym_popt, poisson_weight=False):
-    """`asymmetric_gaussian` on the sym fit's mask and units, seeded from `sym_popt`."""
-    guess = [sym_popt[0], sym_popt[1], sym_popt[2], abs(sym_popt[3]), abs(sym_popt[3])]
-    if poisson_weight:
-        nz = raw_counts > 0
-        scale = np.median(hist[nz] / raw_counts[nz]) if nz.any() else 1.0
-        poisson_sigma = np.sqrt(np.clip(raw_counts[mask], 1, None)) * scale
-        fit_kwargs = dict(sigma=poisson_sigma, absolute_sigma=True)
-    else:
-        fit_kwargs = {}
-    popt, pcov = curve_fit(asymmetric_gaussian, bins_mid[mask], hist[mask], p0=guess, **fit_kwargs)
-    return popt, pcov
-
-
-def line_terms(popt, pcov):
-    """Period-line terms of one fit (popt = (period, value at fit index 0)) → `line0`, `line0_err`, `line_cov` (cov period, line0)."""
-    return {'line0': popt[1], 'line0_err': np.sqrt(pcov[1, 1]), 'line_cov': pcov[0, 1]}
-
-
-def unwrap_bucket0(bucket0, period):
-    """Rows in time order → (phase-continuous bucket-0 value, window offset in buckets); bucket0 = unwrapped + offset · period.
-    - The 81-window can start one bucket early / late (partly filled edge buckets) → the bucket-0 value jumps by one period
-    - Row to row, a jump > period / 2 = window shift; smaller = real phase step (e.g. Run 1 LLRF switch 04-23, −8.5 ns)
-    - Offsets are relative to the first row's window
-    """
-    fp, P = np.asarray(bucket0, float), np.asarray(period, float)
-    off = np.zeros(len(fp), dtype=int)
-    un = fp.copy()
-    for i in range(1, len(fp)):
-        off[i] = int(np.rint((fp[i] - un[i - 1]) / P[i]))
-        un[i] = fp[i] - off[i] * P[i]
-    return un, off
 
 
 def add_window_offset(df, time_col='start', good=None):
@@ -231,7 +54,7 @@ BASELINE_SAMPLES = 400
 MIN_AMP_COUNTS = 30
 BUCKET_WINDOW_NS = 8.0
 MIN_BUCKET_DIST_NS = 9.0
-WINDOW_SIGMA = 3
+WINDOW_SIGMA = 3          # stacked buckets of a trace: core window ±3σ, as the SBND chunk fits (`calib_fit_helpers.SIGMA_FIT_WINDOW`)
 MAX_POS_ERR = 5.0
 MAX_SIGMA = 5.0
 MAX_PERIOD_CHI2NDOF = 5000
@@ -241,6 +64,20 @@ def _utc(ns):
     return pd.Timestamp(int(ns), unit='ns', tz='UTC').strftime('%Y-%m-%dT%H:%M:%S.%f') + '+00:00'
 
 
+def _ifbeam_get(s, params, retries):
+    # IFBeam query with retries; TLS certificate not verified (`verify=False`), its warning silenced inside this call only
+    for attempt in range(retries + 1):
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', urllib3.exceptions.InsecureRequestWarning)
+                r = s.get(f'{IFBEAM_URL}?{params}', timeout=60, verify=False)
+            r.raise_for_status()
+            return r
+        except requests.RequestException:
+            if attempt == retries:
+                raise
+
+
 def fetch_trace(ts_ns, session=None, retries=2):
     """Trace matched to one SBND event, or None (no matching record); raises `requests.RequestException` on a failed query.
     - Queries [ts − 60 ms, ts − 10 ms] (UTC); keeps the record nearest `CLOCK_OFFSET_MS`, within `MATCH_TOL_MS`
@@ -248,14 +85,7 @@ def fetch_trace(ts_ns, session=None, retries=2):
     """
     s = session or requests
     params = f'e=e,1d&v={IFBEAM_VAR}&t0={_utc(ts_ns - 60e6)}&t1={_utc(ts_ns - 10e6)}&f=csv'
-    for attempt in range(retries + 1):
-        try:
-            r = s.get(f'{IFBEAM_URL}?{params}', timeout=60, verify=False)
-            r.raise_for_status()
-            break
-        except requests.RequestException:
-            if attempt == retries:
-                raise
+    r = _ifbeam_get(s, params, retries)
     best = None
     for line in r.text.splitlines()[1:]:
         f = line.split(',')
@@ -277,14 +107,7 @@ def fetch_trace_at(ts_ns, session=None, retries=2):
     """
     s = session or requests
     params = f'e=e,1d&v={IFBEAM_VAR}&t0={_utc(ts_ns)}&t1={_utc(ts_ns + AT_WINDOW_MS * 1e6)}&f=csv'
-    for attempt in range(retries + 1):
-        try:
-            r = s.get(f'{IFBEAM_URL}?{params}', timeout=60, verify=False)
-            r.raise_for_status()
-            break
-        except requests.RequestException:
-            if attempt == retries:
-                raise
+    r = _ifbeam_get(s, params, retries)
     recs = [f for f in (line.split(',') for line in r.text.splitlines()[1:]) if len(f) >= 5 + N_SAMPLES]
     if not recs:
         return None
@@ -392,9 +215,9 @@ def _fit_bucket(t, s, valid, p, half, model):
     """One bucket: pass 1 free-H sym on ±`half` samples (seed), pass 2 H = 0 (baseline) on ±`WINDOW_SIGMA`·σ.
     - Clipped samples (`valid` False) are left out of both passes
     """
-    v = valid[p - half:p + half]
-    x, y = t[p - half:p + half][v], s[p - half:p + half][v]
-    popt1, _, _ = _fit_gaussian_windowed(x, y, y, [0, y.max(), x[np.argmax(y)], 1.5], None)
+    v = valid[p - half:p + half + 1]
+    x, y = t[p - half:p + half + 1][v], s[p - half:p + half + 1][v]
+    popt1, _, _ = fit_gaussian_windowed(x, y, y, [0, y.max(), x[np.argmax(y)], 1.5], None)
     x0, sig = popt1[2], abs(popt1[3])
     m = np.abs(x - x0) <= WINDOW_SIGMA * sig
     if m.sum() < 8:
@@ -422,7 +245,7 @@ def stacked_profile(t, s, positions, period, valid=None, bin_ns=0.16):
     tt, yy = t[m], s[m]
     idx = np.clip(np.searchsorted(xp, tt), 1, len(xp) - 1)
     left, right = xp[idx - 1], xp[idx]
-    resid = tt - np.where(np.abs(tt - left) < np.abs(tt - right), left, right)
+    resid = tt - np.where(np.abs(tt - left) <= np.abs(tt - right), left, right)   # ties to the earlier bucket
     edges = np.arange(-period / 2, period / 2 + bin_ns, bin_ns)
     num, _ = np.histogram(resid, edges, weights=yy)
     cnt, _ = np.histogram(resid, edges)
@@ -445,10 +268,10 @@ def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
         for kc in side:
             pred = intercept + period * kc
             p = int(np.argmin(np.abs(t - pred)))
-            if p - half < 0 or p + half > len(s):
+            if p - half < 0 or p + half + 1 > len(s):
                 break
-            v = valid[p - half:p + half]
-            if not v.any() or s[p - half:p + half][v].max() < EDGE_MIN_OCCUPANCY * amp_ref:
+            v = valid[p - half:p + half + 1]
+            if not v.any() or s[p - half:p + half + 1][v].max() < EDGE_MIN_OCCUPANCY * amp_ref:
                 break
             try:
                 popt, perr = _fit_bucket(t, s, valid, p, half, model)
@@ -483,7 +306,7 @@ def fit_trace(samples, trailer, model='sym'):
     buckets = find_dynamic_buckets(s, t, expected_n=81, min_distance=int(MIN_BUCKET_DIST_NS / dt_ns), window=half)
     if len(buckets) != 81:
         raise ValueError(f'{len(buckets)}/81 buckets')
-    if buckets[0] < half or buckets[-1] + half > len(s):
+    if buckets[0] < half or buckets[-1] + half + 1 > len(s):
         raise ValueError('bucket at trace edge')
 
     popts, perrs = [], []
@@ -510,8 +333,8 @@ def fit_trace(samples, trailer, model='sym'):
         raise ValueError('bucket index slip')
 
     ox, oy, on = stacked_profile(t, s, pos, period, valid)
-    osym, oc, om = _fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], WINDOW_SIGMA)
-    oasym, oac = _fit_asym_gaussian(ox, oy, oy, om, osym)
+    osym, oc, om = fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], WINDOW_SIGMA)
+    oasym, oac = fit_asym_gaussian(ox, oy, oy, om, osym)
 
     row = dict(
         period=period, period_err=np.sqrt(lc[0, 0]), period_chi2ndof=period_chi2ndof, **line_terms(lp, lc),

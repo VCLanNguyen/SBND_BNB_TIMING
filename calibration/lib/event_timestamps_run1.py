@@ -128,7 +128,6 @@ SEGMENT_NUMBER = {r[1]: r[0] for r in SEGMENTS if r[0] is not None}
 STACK_SEGMENTS = tuple(sorted(SEGMENT_NUMBER, key=SEGMENT_NUMBER.get))
 UNSTABLE_SEGMENTS = tuple(r[1] for r in SEGMENTS if r[3] == 'Unstable')   # drawn black, not stacked
 NO_SEGMENT_WINDOWS = {r[1]: r[2][0] for r in SEGMENTS if r[0] is None}
-NO_SEGMENT_LABEL = 'Own beam state, not segmented'
 
 def is_unsegmented(start, end):
     """True if a chunk [start, end] lies in an own beam state (`SEGMENTS` row with number None)."""
@@ -244,40 +243,6 @@ def is_transition(start, end):
 def transition_mask(df):
     """Boolean array over df rows (needs 'start' / 'end')."""
     return _reg.mask(df, is_transition)
-
-
-def plot_studies(ax, label=False):
-    """Orange band over each `STUDY_WINDOWS` entry; `label` adds one 'Accelerator Studies' legend entry."""
-    for k, (a, b) in enumerate(STUDY_WINDOWS):
-        ax.axvspan(a, b, color='tab:orange', alpha=0.3, lw=0, label='Accelerator Studies' if label and k == 0 else None)
-
-
-def plot_llrf(ax):
-    """Red dashed line at each LLRF switch."""
-    ax.axvline(t14_llrf1, linestyle='--', lw=1, color='tab:red', label=str(t14_llrf1) + ' Switched to digital LLRF')
-    ax.axvline(t16_llrf2, linestyle='--', lw=1, color='tab:red', label=str(t16_llrf2) + ' Switched back to analog LLRF')
-    ax.axvline(t18_llrf3_switch, linestyle='--', lw=1, color='tab:red', label=str(t18_llrf3_switch) + ' Switched to digital LLRF (test)')
-    ax.axvline(t21_llrf4, linestyle='--', lw=1, color='tab:red', label=str(t21_llrf4) + ' Switched to digital LLRF')
-
-
-def plot_waterpump(ax):
-    """Red dotted line at each late-June offset step."""
-    for t in (t23a_waterpump_onset, t25a_waterpump_step2, t28a_waterpump_end):
-        ax.axvline(t, linestyle=':', lw=1, color='tab:red')
-
-
-def plot_bunch_rotation(ax):
-    """Purple band over the rotation commissioning (= 'during' segment), solid line at its end."""
-    ax.axvspan(t07_rotation_ramp_end, t07a_rotation_settled, color='tab:purple', alpha=0.3)
-    ax.axvline(t07a_rotation_settled, linestyle='-', lw=1, color='tab:purple')
-
-
-def plot_events(ax):
-    """All Run 1 beam-condition markers: rotation, LLRF, offset steps, studies."""
-    plot_bunch_rotation(ax)
-    plot_llrf(ax)
-    plot_waterpump(ax)
-    plot_studies(ax)
 
 
 def plot_extended_downtime(ax):

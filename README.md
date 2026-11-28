@@ -7,14 +7,14 @@ Code of the SBND timing tech note (SBN-doc-XXXXX, TODO), Secs. 6-8: the RWM cali
 | `calibration/` | Sec. 6 "RWM Calibration", App. "Time Chunks" | ntuple → calibration CSV per run (bucket positions, period, σ, σR − σL per time chunk), segments |
 | `true_bucket/` | Sec. 7 "True Bucket Extraction from Raw RWM Traces", App. "True Bucket Extraction per Segment" | raw RWM traces → true bucket b per segment + errors; SBND vs raw AD |
 | `data_mc/` | Sec. 8 "SBND Data/MC Comparison", Apps. "Bias Correction Variables / Blocks" | data and MC prepared, compared per segment, Data/MC bias correction |
-| `common/` | | shared by the three: segment names and colours, figure style, AD configs |
+| `common/` | | shared by the three: segment names and colours, time-chunk rule, figure style, AD configs, fit primitives, CSV writer / md5 |
 | `config.py` | | the input paths: the only file to edit |
 
 Each folder has its own README: layout, outputs, how to change the method.
 
 ## Setup
 
-1. Python 3.10: `pip install -r requirements.txt`
+1. Python 3.10 environment with the requirements, used for `jupyter` below: `python3.10 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
 2. Copy the inputs (below) from Fermilab, untar the trace stores
 3. Edit `config.py`, "Set these paths": `NTUPLE`, `MC_TREE`, `AD_STORE`; outputs go to `OUT_DIR` (default `output/` in the repo)
 
@@ -30,7 +30,7 @@ Each folder has its own README: layout, outputs, how to change the method.
 | `run1_rwm_traces.tar` | Run 1 raw RWM trace store (122 files, 17 MB); `tar -xf` → `run1_rwm_traces/` | `AD_STORE[1]` | `2d9e7ea3e666b0c9f032e629f15a4005` |
 | `run2_rwm_traces.tar` | Run 2 raw RWM trace store (532 files, 88 MB); `tar -xf` → `run2_rwm_traces/` | `AD_STORE[2]` | `89a42ff9b8e71f43f2d966c4cd594a8a` |
 
-Shipped products (the tech note results), to run one section without the ones before it: point the `config.py` product paths to them.
+Shipped products (the tech note results), in the same folder, to run one section without the ones before it: point the `config.py` product paths to them.
 
 | File | What | `config.py` | md5 |
 |---|---|---|---|
@@ -41,15 +41,26 @@ Shipped products (the tech note results), to run one section without the ones be
 - Every notebook prints the paths it uses (`config.show`) and warns when a product's md5 differs from the shipped one
 - The inputs are never written to
 
+What a section needs when the sections before it were not run:
+
+| To run | Needs |
+|---|---|
+| `calibration/segmentation`, `overview`, `apply_calibration` | `CALIB_CSV` (shipped copies) + `NTUPLE` |
+| `true_bucket/`, from `trace_fits` on | `CALIB_CSV` (shipped copies) + `AD_STORE`, `NTUPLE`, `MC_TREE` (s² tune in `errors`) |
+| `true_bucket/errors`, `results`, `figures`, `sbnd_vs_ad` | the `trace_fits` and `true_bucket` outputs (not shipped; `results`, `figures` also the `errors` outputs): run `true_bucket/` from `trace_fits` |
+| `data_mc/` | `CALIB_CSV`, `TRUE_BUCKET`, `TRUE_BUCKET_VARIANTS` (shipped copies) + `NTUPLE`, `MC_TREE` |
+
 ## Run
 
-From the repo root, in this order (each notebook reads the outputs of the ones before it):
+From the repo root, in the environment of Setup, in this order (each notebook reads the outputs of the ones before it); the loop stops at the first notebook that fails:
 
 ```bash
+OUT=$(python -c 'import config; print(config.OUT_DIR)')
 for nb in calibration/calibration calibration/segmentation calibration/overview calibration/apply_calibration \
           true_bucket/trace_fits true_bucket/true_bucket true_bucket/errors true_bucket/results true_bucket/figures true_bucket/sbnd_vs_ad \
           data_mc/prepare_data_mc data_mc/bias_correction; do
-    jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=-1 $nb.ipynb --output-dir output/executed/$(dirname $nb)
+    jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=-1 $nb.ipynb --output-dir $OUT/executed/$(dirname $nb) \
+        || { echo "FAILED: $nb"; break; }
 done
 ```
 
@@ -60,10 +71,10 @@ Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~71
 | `calibration/calibration` | 2.5 min | 2.2 GB | `calibration/run{1,2}/sbnd_fine_calibration.csv` + entry caches |
 | `calibration/segmentation` | 13 s | 1.2 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex` |
 | `calibration/overview` | 8 s | 0.3 GB | `calibration/figures/calib_results_overview.png` |
-| `calibration/apply_calibration` | 13 s | 1.5 GB | nothing (demonstration) |
+| `calibration/apply_calibration` | 13 s | 1.5 GB | nothing (demonstration, one run: `RUN` in its Setup, 1 by default) |
 | `true_bucket/trace_fits` | 3.6 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
-| `true_bucket/true_bucket` | 10 min | 2.1 GB | `true_bucket/true_bucket_density.npz` + caches |
-| `true_bucket/errors` | 42 min | 0.8 GB | `true_bucket/true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz` (progress: `errors_progress.log`) |
+| `true_bucket/true_bucket` | 10 min | 2.1 GB | caches (b before s²) |
+| `true_bucket/errors` | 42 min | 0.8 GB | s² tune (data and MC ntuples, Sec. 8 preselection) → `true_bucket/true_bucket_density.npz`; `true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz` (progress: `errors_progress.log`) |
 | `true_bucket/results` | 4 s | 0.2 GB | `true_bucket/figures/ad_results.png`, `true_bucket/tables/*.tex` |
 | `true_bucket/figures` | 1.8 min | 2.3 GB | `true_bucket/figures/ad_*.png` |
 | `true_bucket/sbnd_vs_ad` | 14 s | 0.3 GB | `true_bucket/figures/results_sbnd_vs_ad_*.png`, `true_bucket/tables/table_results_sbnd_vs_ad.tex` |
@@ -74,7 +85,7 @@ Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~71
 
 ## Tech note figures and tables
 
-Outputs under `OUT_DIR` (default `output/`); the executed notebooks go to `output/executed/` with the README loop.
+Outputs under `OUT_DIR` (default `output/`); the executed notebooks go to `OUT_DIR/executed/` with the README loop.
 
 | Tech note | Notebook | Output |
 |---|---|---|
@@ -97,5 +108,7 @@ How-to figures and tables of the method sections (not results) are made by tech 
 - **Incomplete production:** The data processed for the tech note had failed jobs, so about 2 % of entries are missing.
 - **Production Run 2A:** Data from 31-Oct-2025 to 24-Jan-2026 (runs 19683–19854) are not processed yet. They need to be calibrated and segmented once processed.
 - **Next production release:** This calibration is for release `v10_14_02_10`. Remake it for the next production release.
+- **Trace list:** `true_bucket/inputs/traces_run{1,2}.csv` lists the traces of the extraction and their order (the order sets the bootstrap). A new trace store needs a new list.
+- **s²:** fixed value and error range in `true_bucket/lib/ad_response.py` (`AD_B_S2`, `AD_B_S2_RANGE`), tuned once on SBND data. A new calibration or MC needs a new tune.
 - **Unmatched beam-related MC slices:** dropped (Sec. 8 Step U1); they fail the truth match, so they have no t_b.
 - **`gen2vtx`:** the MC ntuple has no `gen2vtx`; Step M2 misses the smearing of the flight from the flux window to the TPC front face.

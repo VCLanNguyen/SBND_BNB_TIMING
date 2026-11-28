@@ -1,17 +1,27 @@
 """Time chunks and segments from the calibration CSV, the traces in them, and the per-segment inputs of the extraction.
 
 - Calibration CSV (`calibration/` output, one per run): one row per time chunk (start, end, period, segment number, segment status, skip reason)
-- `SEGMENT_NAMES`: segment number → name; the extraction uses the stable segments `ad_response.SEGMENTS` (Run 1 Before Rotation B is unstable)
+- `SEGMENT_NAMES`: segment number → name, from the calibration run registries (`calibration/lib/event_timestamps_run{1,2}.py`); the extraction uses the stable segments `ad_response.SEGMENTS` (Run 1 Before Rotation B is unstable)
 - A trace enters a segment if it is good (`qc`), unclipped and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
 """
+import ast
+import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 import paths
+from common.segments import chunk_mask
 from ad_response import SEGMENTS, MIN_AD, AD_MAX_CLIPPED, AD_CONFIGS, ad_config, Grid
 
-SEGMENT_NAMES = {1: {1: 'before_a', 2: 'before_b', 3: 'before_c', 4: 'during', 5: 'after'},
-                 2: {1: 'wide', 2: 'normal_a', 3: 'normal_b', 4: 'narrow'}}
+CALIB_LIB = str(Path(__file__).resolve().parents[2] / 'calibration' / 'lib')   # Sec. 6 run registries
+if CALIB_LIB not in sys.path:
+    sys.path.append(CALIB_LIB)
+import event_timestamps_run1 as _ev1  # noqa: E402
+import event_timestamps_run2 as _ev2  # noqa: E402
+
+SEGMENT_NAMES = {run: {n: s for s, n in ev.SEGMENT_NUMBER.items()} for run, ev in ((1, _ev1), (2, _ev2))}
 
 
 def load_calibration(run):
@@ -39,7 +49,7 @@ def select_chunks(run, ad_only=True):
         fc = f.copy()
         fc['chunk'] = -1
         for ci, r in sel.iterrows():
-            fc.loc[(fc['ts'] >= r['start']) & (fc['ts'] <= r['end']), 'chunk'] = ci
+            fc.loc[chunk_mask(fc, ast.literal_eval(str(r['run'])), r['start'], r['end']), 'chunk'] = ci
         n_ad = fc['chunk'].value_counts()
         if ad_only:
             sel = sel.loc[[ci for ci in sel.index if n_ad.get(ci, 0) >= MIN_AD]]
@@ -53,8 +63,8 @@ def segment_inputs(chunks):
     for key, ch in chunks.items():
         ts = ch['ad']['ts'].values
         n = pd.Series(ad_config(ts)).value_counts()
-        pns = [pn for pn in AD_CONFIGS if n.get(pn, 0) >= MIN_AD]
-        assert len(pns) == 1, f'{key}: one AD config per segment, found {dict(n)}'
+        cfgs = [cfg for cfg in AD_CONFIGS if n.get(cfg, 0) >= MIN_AD]
+        assert len(cfgs) == 1, f'{key}: one AD config per segment, found {dict(n)}'
         P = np.float64(ch['P'])
-        out[key] = dict(P=P, grid=Grid(P), grp_config=np.array([pns[0]]), ad_ts=ts, ad_sigma=ch['ad']['sigma'].values)
+        out[key] = dict(P=P, grid=Grid(P), grp_config=np.array([cfgs[0]]), ad_ts=ts, ad_sigma=ch['ad']['sigma'].values)
     return out

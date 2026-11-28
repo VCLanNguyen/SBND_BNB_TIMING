@@ -12,14 +12,14 @@ import ad_trace as at
 from ad_response import (SEG_NAMES, AD_TERMINATION, BIN_NS, N_BUCKETS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response,
                          bunch_shape, bunch_rms)
 from true_bucket import TB_END_X, round_trip_fir, group_mask
-from plot_helpers import SEG_COLORS, FULL
+from common.segments import SEG_COLORS
+from common.style import FULL, DPI
 
-TN_STYLE = {'font.size': 8, 'axes.titlesize': 8, 'axes.labelsize': 7, 'legend.fontsize': 7, 'xtick.labelsize': 7, 'ytick.labelsize': 7}
 FIT_COLOR = 'tab:orange'
 XLIM = (-10, 10)
 title = lambda k: f'Run {k[0]} {SEG_NAMES[k[1]]}'
 OMEGA = '$\\Omega$'
-cfg_label = lambda pn: f"AD config {pn} ({AD_TERMINATION[pn].replace('Ω', OMEGA)})"
+cfg_label = lambda cfg: f"AD config {cfg} ({AD_TERMINATION[cfg].replace('Ω', OMEGA)})"
 GRP = [('Head', 'k')] + [(f'Group {m}', plt.cm.viridis(c)) for m, c in zip((1, 2, 3), (0.25, 0.55, 0.8))]
 C_Y, C_SHORT, C_RT, C_FIT = '0.6', 'tab:red', 'tab:blue', 'k'
 C_PART = {'cable': 'tab:brown', 'scope': 'tab:purple', 'echoes': 'tab:blue', 'taps': 'tab:red', 'H': 'tab:green'}
@@ -29,7 +29,7 @@ K_EX, RMS_WIN = 30, 6.0                       # Step 3: example bucket (Group 1)
 def finish(fig, out, name):
     for ax in fig.axes:
         ax.grid(alpha=0.3, lw=0.5)
-    fig.savefig(f'{out}/{name}', dpi=200)
+    fig.savefig(f'{out}/{name}', dpi=DPI)
     plt.close(fig)
     print('saved', name)
 
@@ -81,13 +81,13 @@ def lagsort(g, kk, lo=-2):
     return lag[o], kk[o]
 
 
-def response_parts(I, pn):
-    """R_AD of AD config `pn` part by part on the grid of its first segment → (grid, taps set, base AD config, parts, cumulative products);
+def response_parts(I, cfg):
+    """R_AD of AD config `cfg` part by part on the grid of its first segment → (grid, taps set, base AD config, parts, cumulative products);
     checked against the kernel of the extraction (`CTX['KF']`)."""
     CTX = I['CTX']
-    k = I['PKEYS'][pn][0]
+    k = I['PKEYS'][cfg][0]
     g = CTX['DSF'][k]['grid']
-    base, ph = CTX['H1MF'].get(pn, (pn, None))
+    base, ph = CTX['H1MF'].get(cfg, (cfg, None))
     r = CTX['RRF'][base]
     parts = dict(cable=g.cable(BL), scope=scope_kernel(g, r['scope']), echoes=echo_kernel(g, ECHOES), taps=tap_kernel(g, r['taus'], r['C'][base]))
     if ph is not None:
@@ -96,18 +96,18 @@ def response_parts(I, pn):
     for n, kk in parts.items():
         acc = kk if acc is None else g.conv(acc, kk)
         cum.append((n, acc))
-    assert np.allclose(acc, CTX['KF'][k][0], atol=1e-9 * np.abs(acc).max()), pn
+    assert np.allclose(acc, CTX['KF'][k][0], atol=1e-9 * np.abs(acc).max()), cfg
     return g, r, base, parts, cum
 
 
 def fig_step1(rows, store_dir, out, name='ad_step1_trace_fit.png', color=SEG_COLORS['before_a']):
     """Step 1 on the median-amplitude trace of `rows` (trace fits of one segment), read from the store `store_dir` and refitted with `fit_trace`."""
-    from ad_trace import gaussian
+    from common.fit_primitives import gaussian
     rows = rows.sort_values('amp')
     r1 = rows.iloc[len(rows) // 2]
-    z = np.load(at.store_path(store_dir, r1['run']))
-    i1 = np.flatnonzero((z['event'] == r1['event']) & (z['ts_ns'] == r1['ts'].value))[0]
-    raw, trl = z['samples'][i1], z['trailer'][i1]
+    with np.load(at.store_path(store_dir, r1['run'])) as z:
+        i1 = np.flatnonzero((z['event'] == r1['event']) & (z['ts_ns'] == r1['ts'].value))[0]
+        raw, trl = z['samples'][i1], z['trailer'][i1]
     row, pb = at.fit_trace(raw, trl, 'sym')
     print(f"Step 1 trace: run {int(r1['run'])} event {int(r1['event'])} {r1['ts']}, sigma {row['sigma']:.4f} (fits {r1['sigma']:.4f}), P {row['period']:.4f}")
     t = np.arange(len(raw)) * trl[-1] * 1e9
@@ -147,9 +147,9 @@ def fig_step2(I, configs, examples, out, name, top_ylim=(-0.44, 0.19), b80=((1.5
     cols = lambda v, col: v[col] if isinstance(v, list) else v
     TERM, TAILS, RMOD, W, WB = I['TERM'], I['TAILS'], I['RMOD'], I['W'], I['WB']
     fig, axes = plt.subplots(4, 2, figsize=(FULL, 7.94), constrained_layout=True)
-    for col, pn in enumerate(configs):
+    for col, cfg in enumerate(configs):
         top_ylim_, b80_, short_txt_, rt_txt_, mid_ylim_ = (cols(v, col) for v in (top_ylim, b80, short_txt, rt_txt, mid_ylim))
-        t_, sh = TAILS[pn], RMOD[pn]['short']
+        t_, sh = TAILS[cfg], RMOD[cfg]['short']
         P, T, rho = t_['P'], sh['T'], sh['rho']
         short = rho * np.interp(TB_END_X - T, TB_END_X, t_['yc'], left=np.nan)
         rt = t_['y'] - t_['yc'] - short
@@ -158,7 +158,7 @@ def fig_step2(I, configs, examples, out, name, top_ylim=(-0.44, 0.19), b80=((1.5
         ax.plot(TB_END_X[m], t_['y'][m], color=C_Y, lw=1, label='$Y$')
         ax.plot(TB_END_X[m], short[m], color=C_SHORT, lw=1.3, label='Short reflection')
         ax.plot(TB_END_X[m], rt[m], color=C_RT, lw=1.3, label='Round trip')
-        ax.set(xlim=(-20, 100), ylim=top_ylim_, xlabel='$t - x_{0,80}$ [ns]', title=f'{cfg_label(pn)}\nBoth reflections around the spill end')
+        ax.set(xlim=(-20, 100), ylim=top_ylim_, xlabel='$t - x_{0,80}$ [ns]', title=f'{cfg_label(cfg)}\nBoth reflections around the spill end')
         ax.annotate('Bucket 80', xy=b80_[0], xytext=b80_[1], fontsize=7, arrowprops=dict(arrowstyle='->', lw=0.8))
         i79, i80 = np.argmin(np.abs(TB_END_X - (T - P))), np.argmin(np.abs(TB_END_X - T))
         kw = dict(arrowstyle='->', lw=0.8, color=C_SHORT)
@@ -168,13 +168,13 @@ def fig_step2(I, configs, examples, out, name, top_ylim=(-0.44, 0.19), b80=((1.5
         j = np.flatnonzero(w)[np.argmin(rt[w])]
         ax.annotate('Round trips of\nbuckets 60, 61, ...', xy=(TB_END_X[j], rt[j]), xytext=rt_txt_, fontsize=7, color=C_RT, va='center',
                     arrowprops=dict(arrowstyle='->', lw=0.8, color=C_RT))
-        h, Rm = round_trip_fir(TERM, pn)
-        S_, R_ = TERM[pn]['S'].mean(0), TERM[pn]['R'].mean(0)
+        h, Rm = round_trip_fir(TERM, cfg)
+        S_, R_ = TERM[cfg]['S'].mean(0), TERM[cfg]['R'].mean(0)
         ax = axes[1, col]
-        ax.plot(TERM['U'], R_ / S_.max(), color=C_RT, lw=1.3, label=f"Mean of {len(TERM[pn]['R'])} traces")
+        ax.plot(TERM['U'], R_ / S_.max(), color=C_RT, lw=1.3, label=f"Mean of {len(TERM[cfg]['R'])} traces")
         ax.plot(TERM['U'], Rm / S_.max(), color=FIT_COLOR, ls='--', lw=1.0, label='FIR fit $h$')
         ax.set(xlabel='$t - x_{0,k} - (21P - 1.5$ ns$)$ [ns]', title='Round trip of bucket $k$ and its fit')
-        print(f'Step 2 AD config {pn}: T {T:.2f} ns, rho {rho:+.3f}, round trip min / bucket peak {np.min(R_) / S_.max():+.4f}')
+        print(f'Step 2 AD config {cfg}: T {T:.2f} ns, rho {rho:+.3f}, round trip min / bucket peak {np.min(R_) / S_.max():+.4f}')
         ax = axes[2, col]
         ax.plot(TB_END_X, t_['y'], color=C_Y, lw=1, label='$Y$')
         ax.plot(TB_END_X, t_['yc'], color=C_FIT, lw=1.2, label='$D$ (corrected)')
@@ -201,7 +201,7 @@ def fig_step3(I, configs, examples, out, name):
     DATA, W, WB, CTX = I['DATA'], I['W'], I['WB'], I['CTX']
     fig = plt.figure(figsize=(FULL, 8.75), constrained_layout=True)
     gs = fig.add_gridspec(5, 2, height_ratios=[1.9, 0.9, 2.1, 1.9, 0.9])
-    for col, (pn, k) in enumerate(zip(configs, examples)):
+    for col, (cfg, k) in enumerate(zip(configs, examples)):
         P = DATA[k]['P']
         xs, sp, ref = bucket_shapes(WB[k], P)
         win = np.abs(xs) < RMS_WIN
@@ -211,7 +211,7 @@ def fig_step3(I, configs, examples, out, name):
         ax.plot(xs, ref, color='k', lw=1.0, label='Head (mean of buckets 5–19)')
         ax.plot(xs, sp[K_EX], color=SEG_COLORS[k[1]], lw=1.0, label=f'Bucket {K_EX}')
         ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.35), ylabel='Amplitude [a.u.]' if col == 0 else None,
-               title=f'{cfg_label(pn)}\n{title(k)}: shape RMS of bucket {K_EX}')
+               title=f'{cfg_label(cfg)}\n{title(k)}: shape RMS of bucket {K_EX}')
         ax.tick_params(labelbottom=False)
         ax.legend(loc='upper left')
         ax2 = fig.add_subplot(gs[1, col], sharex=ax)
@@ -221,7 +221,7 @@ def fig_step3(I, configs, examples, out, name):
         ax2.set(ylim=(-0.12, 0.18), xlabel='$r = t - x_{0,k}$ [ns]', ylabel='Bucket $-$ head' if col == 0 else None)
         ax2.legend(loc='upper left')
         ax = fig.add_subplot(gs[2, col])
-        for kk in I['PKEYS'][pn]:
+        for kk in I['PKEYS'][cfg]:
             ax.plot(np.arange(N_BUCKETS), shape_rms(W[kk], P), color=SEG_COLORS[kk[1]], ls='--', lw=0.8)
             ax.plot(np.arange(N_BUCKETS), shape_rms(WB[kk], P), color=SEG_COLORS[kk[1]], lw=1.2, label=title(kk))
         for b_ in (20.5, 41.5, 62.5):
@@ -293,8 +293,8 @@ LO, HI, OFF = -0.35, 1.1, 1.4
 
 def fig_step4_buildup(I, configs, examples, out, name):
     """Step 4: R_AD of each AD config built up part by part (colour = part added last) and b of the example segment ⊗ it (grey); peak 1, offset."""
-    B = {pn: response_parts(I, pn) for pn in configs}
-    YR = {pn: (LO, len(B[pn][4]) * OFF + HI + 0.05) for pn in configs}
+    B = {cfg: response_parts(I, cfg) for cfg in configs}
+    YR = {cfg: (LO, len(B[cfg][4]) * OFF + HI + 0.05) for cfg in configs}
     fig = plt.figure(figsize=(FULL, 7.6))
     top, bot = 0.95, 0.06
     span_max = max(b_ - a_ for a_, b_ in YR.values())
@@ -302,11 +302,11 @@ def fig_step4_buildup(I, configs, examples, out, name):
     def periodic(g, kk):
         x, y = lagsort(g, kk, -6)
         return np.r_[x, x + g.P], np.r_[y, y] / y.max()
-    for col, (pn, kx) in enumerate(zip(configs, examples)):
-        g, r, base, parts, cum = B[pn]
+    for col, (cfg, kx) in enumerate(zip(configs, examples)):
+        g, r, base, parts, cum = B[cfg]
         mx = I['FIT'][kx]['mix']
         bb = np.interp(np.arange(g.n) * g.h, mx['tt'] - mx['tt'][np.argmax(mx['ff'])], mx['ff'], period=len(mx['tt']) * (mx['tt'][1] - mx['tt'][0]))
-        h = (top - bot) * (YR[pn][1] - YR[pn][0]) / span_max
+        h = (top - bot) * (YR[cfg][1] - YR[cfg][0]) / span_max
         ax = fig.add_axes([0.06 + col * 0.48, top - h, 0.44, h])
         nc = len(cum)
         for i_, (n, kk) in enumerate([('b', None)] + cum):
@@ -320,7 +320,7 @@ def fig_step4_buildup(I, configs, examples, out, name):
             ax.plot(x, y + o, color=C_PART[n], lw=1.0)
             ax.text(13.8, o + 0.3, LAB[n] + (' = $R_\\mathrm{AD}$' if i_ == nc else ''), color=C_PART[n], ha='right', va='bottom', fontsize=7,
                     bbox=dict(fc='w', ec='none', pad=0.5))
-        ax.set(xlim=(-6, 14), ylim=YR[pn], yticks=[], xlabel='Lag [ns]', title=f'{cfg_label(pn)}: {title(kx)}',
+        ax.set(xlim=(-6, 14), ylim=YR[cfg], yticks=[], xlabel='Lag [ns]', title=f'{cfg_label(cfg)}: {title(kx)}',
                ylabel='Amplitude [a.u.] (offset)' if col == 0 else None)
     finish(fig, out, name)
 
@@ -412,7 +412,7 @@ def fig_step5_illustration(I, k, out, name='ad_step5_illustration.png', m0=0):
         ax = fig.add_subplot(gs[0, 2 * c + 1])
         ax.axis('off')
         ax.text(0.5, 0.5, op, ha='center', va='center', fontsize=12, transform=ax.transAxes)
-    fig.savefig(f'{out}/{name}', dpi=200)
+    fig.savefig(f'{out}/{name}', dpi=DPI)
     plt.close(fig)
     print('saved', name)
 

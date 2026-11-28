@@ -16,11 +16,9 @@ import matplotlib.pyplot as plt
 
 import inputs
 from bias_correction import PLOT_VARS, VARS, WIN_N, bias_edges, bin_index, cells_eval, spec_of, x0_all, x0_bias, x0_cells
-from comparison import panel
-from figures import FULL, RC
+from comparison import chi2_ndf, panel
+from common.style import FULL, RC, DPI
 
-RC_SC = {'font.size': 8, 'axes.titlesize': 7, 'axes.labelsize': 7, 'legend.fontsize': 6, 'xtick.labelsize': 6, 'ytick.labelsize': 6,
-         'legend.title_fontsize': 6}                       # x0 bias, before / after and block figures
 LAB = {'ax': '|Vertex $x$| [cm]', 'pp': '$\\log_{10}$ particle prop. time [ns]', 'ph': 'Photon prop. time [ns]', 'flash_wy': 'Flash width $y$ [cm]',
        'flash_wz': 'Flash width $z$ [cm]', 'y': 'Vertex $y$ [cm]', 'flash_y': 'Flash centre $y$ [cm]', 'z': 'Vertex $z$ [cm]',
        'flash_z': 'Flash centre $z$ [cm]', 'dz': 'Flash $z$ $-$ vertex $z$ [cm]', 'pe': '$\\log_{10}$ flash PE', 'q': '$\\log_{10}$ slice charge',
@@ -41,7 +39,7 @@ VAR_BINS, VAR_Q = 30, (0.5, 99.5)                          # variables figures: 
 
 def _save(fig, name):
     path = f'{inputs.FIGURES}/{name}.png'
-    fig.savefig(path, dpi=300, bbox_inches='tight')
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     return path
 
@@ -49,7 +47,7 @@ def _save(fig, name):
 def bias_fig(s, v=BIAS_VAR):
     """x0 bias of `v` in the data before the correction: distribution of `v` with its lowest / highest equal-count bin (left), slice time of these
     two bins with their x0 and ± win window (middle), x0 bias of every bin at its median `v` (right) → (path, x0 bias of the lowest / highest bin)."""
-    plt.rcParams.update(RC_SC)
+    plt.rcParams.update(RC)
     r, val = s['r0'], s['V'][v]
     e = bias_edges(val)
     xa = x0_all(r, s['win'])
@@ -99,7 +97,7 @@ def bias_curves(s, E):
 def data_mc_fig(CD, CM, st):
     """x0 bias per variable (data bin edges), data black, MC red, Data vs MC χ² (data and MC stat.) in each plot; after: one y range for all
     plots → (path, {variable: (χ², ndf)})."""
-    plt.rcParams.update(RC_SC)
+    plt.rcParams.update(RC)
     vs = list(CD[st])
     nc = 4
     nr = int(np.ceil(len(vs) / nc))
@@ -146,7 +144,7 @@ def time_hists(s):
 def before_after_fig(HM, HD):
     """MC (left) / data (right) slice time before (black) / after (navy) the correction: density (top), after / before (bottom, one range for
     both: bins with ≥ 1 % of the peak, at least ± 0.25, steps of 0.05); `time_hists` inputs → path."""
-    plt.rcParams.update(RC_SC)
+    plt.rcParams.update(RC)
     fig = plt.figure(figsize=(FULL, 3.0))
     gs = fig.add_gridspec(1, 2, wspace=0.32)
     w = np.diff(EB)
@@ -180,15 +178,13 @@ def before_after_fig(HM, HD):
 
 def variable_result(d, m):
     """Data vs MC distribution of one variable (`comparison.panel` input): `VAR_BINS` uniform bins over the data `VAR_Q` range (outside dropped),
-    MC scaled to the data total, density per unit; χ² with data + MC stat., ndf = bins − 1."""
+    MC scaled to the data total, density per unit; χ² with data + MC stat. (`comparison.chi2_ndf`)."""
     d, m = d[np.isfinite(d)], m[np.isfinite(m)]
     e = np.linspace(*np.percentile(d, VAR_Q), VAR_BINS + 1)
     nD, nM = np.histogram(d, e)[0].astype(float), np.histogram(m, e)[0].astype(float)
     k = nD.sum() / nM.sum()
     mG, vG = nM * k, nM * k ** 2
-    ok = (nD > 0) & (nM > 0)
-    return dict(e=e, xc=0.5 * (e[1:] + e[:-1]), wr=np.diff(e), nG=nD, mG=mG, vG=vG,
-                chi2=(float(np.sum((nD[ok] - mG[ok]) ** 2 / (nD[ok] + vG[ok]))), int(ok.sum()) - 1))
+    return dict(e=e, xc=0.5 * (e[1:] + e[:-1]), wr=np.diff(e), nG=nD, mG=mG, vG=vG, chi2=chi2_ndf(nD, mG, vG))
 
 
 def variables_cache(sd=None, sm=None):
@@ -277,7 +273,7 @@ def _map_fig(td, tm):
 
 def block_fig(k, td, tm):
     """Shift of block k (0-based), data cells `td` vs MC cells `tm`: 1D curve per flash TPC, or 2D map per flash TPC × |x| band → path."""
-    plt.rcParams.update(RC_SC)
+    plt.rcParams.update(RC)
     u, v, _ = spec_of(td)
     fig = (_map_fig if v else _curve_fig)(td, tm)
     return _save(fig, f'slice_corr_block{k + 1:02d}_{u}' + (f'_{v}' if v else ''))

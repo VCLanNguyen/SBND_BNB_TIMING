@@ -40,7 +40,7 @@ AD_BOOT_MIN_CHUNKS = 8             # `ad_bootstrap` 'auto': fewer chunks → tra
 AD_FWD_N = 2.5                     # `ad_fit_fwd` nominal window ±n · σ_AD: the full RMS (the width b is quoted by) needs ±2.5 σ (narrower windows extrapolate the core shape)
 AD_B_MIN = 1.8                     # lower bound of βL, βR of the AD b fits (`AD_PAR`): b tuned on SBND data has β 1.85-2.35, lowest − 2 σ = 1.82
 AD_B_COND = dict(beta=(AD_B_MIN, 2.4), rmax=1.0, pos=0.3, shared=True)     # conditions of the true bucket b (`ad_cond_fits`): βL, βR range; σL / σR ≤ rmax; |mean of b + kernel mean − group centroid| ≤ pos [ns]; βL, βR, σL / σR shared along the spill (width, x₀, A per group)
-AD_B_S2 = {'1.1': 0.0, '1.3': 0.0, '2.1': 0.175, '2.2': 0.0}   # symmetric width added to the true bucket b per AD config [ns²] (`b_smear`): corrects the 1 MΩ kernel H only (H as fitted, τ_in not measurable on the AD), 50 Ω = 0; tuned on the SBND ±2.5σ windowed variance (AD-matched, ⊗ D_ν) so the mean AD config 2.1 σ_det² step vs the error-weighted mean of the five 50 Ω segments (SBND ⊕ AD b stat) is zero; effective, not an AD measurement
+AD_B_S2_CONFIGS = ('2.1',)          # AD configs whose b gets the symmetric width s² (`b_smear`): corrects the 1 MΩ kernel H only (H as fitted, τ_in not measurable on the AD), 50 Ω: s² = 0; s² tuned in `errors.ipynb` (`true_bucket.s2_tune`) so that the SBND detector width of these segments equals the error-weighted mean of the 50 Ω segments; effective, not an AD measurement
 AD_B_TIE = False                   # AD agg2 b fits (`ad_fit_fwd`, `fit_ad_taps`, `group_mixture`): True = βL = βR one β per segment, False = βL, βR free per side
 AD_H1M_HANDLE = ((2, 'normal_a'), (2, 'normal_b'))   # 1 MΩ handle: Run 2 normal_a (AD config 2.1 traces, 1 MΩ) vs normal_b (AD config 2.2, 50 Ω)
 AD_H1M = dict(config='2.1', base='2.2', n_echo=3, t_echo=(2.5, 16.0), half=9.4)
@@ -71,7 +71,7 @@ V/count ÷ E:TOR860) ≈ 18 in Run 1 (V/count 0.008 / 0.02 / 0.004) and June 202
 round trip (buckets after the end of the spill ÷ their source buckets) ≈ −0.2 … −0.33 vs ≈ −0.01 at 50 Ω; 1 MΩ → 50 Ω inside the AD gap 2026-04-27 → 06-05."""
 Z0 = 50.0                          # splitter output / cable impedance [Ω]
 C_IN_1M = 13.0e-3                  # scope input capacitance at 1 MΩ [nF] (MSO54: 13.0 ± 1.5 pF typical, Tektronix 5 Series MSO datasheet)
-RC_TAU = {pn: Z0 * C_IN_1M if t == '1 MΩ' else 0.0 for pn, t in AD_TERMINATION.items()}
+RC_TAU = {cfg: Z0 * C_IN_1M if t == '1 MΩ' else 0.0 for cfg, t in AD_TERMINATION.items()}
 """Input-RC time constant per AD config [ns]: 1 MΩ = matched source (Z0) into C_IN_1M → causal exp(−t / τ), τ = 0.65 ns (below the 4 ns taps);
 50 Ω: ≈ 0.1 ns, inside `SIG_SCOPE` → 0."""
 SEG_TITLE = {(r, s): seg_title(r, s) for r, s in SEGMENTS}   # SEGMENTS, SEG_NAMES: common/segments.py (stable segments, tech note names)
@@ -105,10 +105,6 @@ class Grid:
         self.x = (self.edges[:-1] + self.edges[1:]) / 2
         self.tf = -P / 2 + (np.arange(self.n) + 0.5) * self.h
         self.slag = (np.arange(self.n) * self.h + P / 2) % P - P / 2
-
-    def wrap_hist(self, d):
-        k = np.histogram(d % self.P, bins=self.n, range=(0, self.P))[0].astype(float)
-        return k / k.sum()
 
     def gauss(self, s):
         g = np.exp(-0.5 * (self.slag / s) ** 2)
@@ -144,10 +140,6 @@ class Grid:
 
     def rebin(self, f):
         return f.reshape(self.nb, SUB).sum(1)
-
-    def bin_kernel(self, k):
-        # fine lag kernel → bin lag kernel (lag 0 centred in bin 0)
-        return np.roll(k, SUB // 2).reshape(self.nb, SUB).sum(1)
 
 
 def echoes_of(echoes, config):
@@ -242,9 +234,9 @@ def ad_kernels_configs(D, keys, resps, echoes=ECHOES, bl=BL, sig_scope=None, rc=
     for k in keys:
         d = D[k]
         rows = []
-        for pn in d['grp_config']:
-            pn = str(pn)
-            base, ph = h1m[pn] if h1m and pn in h1m else (pn, None)
+        for cfg in d['grp_config']:
+            cfg = str(cfg)
+            base, ph = h1m[cfg] if h1m and cfg in h1m else (cfg, None)
             r = resps[base]
             pr = _resp_parts(d['grid'], r['taus'], r['rlags'], r['scope'], echoes_of(echoes, base), bl, sig_scope, rc_of(rc, base))
             F = _resp_fft(pr, 0, r['C'][base], r['rho'][base], refl=False)
@@ -267,10 +259,10 @@ def fit_ad_taps(D, keys, tap_min=TAP_MIN, tap_end=TAP_END, lam=TAP_LAM, mu=TAP_M
       `sig_scope`: scope σ for every AD config, or {AD config: σ} (others `SIG_SCOPE`)
     - returns dict(taus, rlags, scope, C {AD config} (the group's taps), rho {AD config} (zeros), chi {AD config: χ²/n end of its group}, segs {AD config: its
       segments}, group {AD config: group}, chi2 {group: χ² end (scaled errors)}, nbins {group}) for `ad_kernels_configs`
-    - `proc` (default `AD_TAPS_PROC`): 'joint' = as above; '3b' = `_fit_ad_taps_3b` (b from the window only), started from the joint taps
+    - `proc` (default `AD_TAPS_PROC`): 'joint' = as above; '3b' = `fit_ad_taps_3b` (b from the window only), started from the joint taps
     """
     if (AD_TAPS_PROC if proc is None else proc) == '3b':
-        return _fit_ad_taps_3b(D, keys, fit_ad_taps(D, keys, tap_min, tap_end, lam, mu, n_iter, scope, echoes, rc, share, sig_scope, proc='joint'),
+        return fit_ad_taps_3b(D, keys, fit_ad_taps(D, keys, tap_min, tap_end, lam, mu, n_iter, scope, echoes, rc, share, sig_scope, proc='joint'),
                                lam, mu, scope, echoes, rc, share, sig_scope)
     share = share or {}
     taus = tap_lags(D, keys, tap_min, tap_end)
@@ -278,13 +270,13 @@ def fit_ad_taps(D, keys, tap_min=TAP_MIN, tap_end=TAP_END, lam=TAP_LAM, mu=TAP_M
     rlags = np.arange(-P0 / 2, P0 / 2, BIN_NS)
     nT, shp = len(taus), _ad_shp()
     nb_ = len(shp)
-    sg = (lambda pn: sig_scope.get(str(pn))) if isinstance(sig_scope, dict) else (lambda pn: sig_scope)
+    sg = (lambda cfg: sig_scope.get(str(cfg))) if isinstance(sig_scope, dict) else (lambda cfg: sig_scope)
     PR = {k: _resp_parts(D[k]['grid'], taus, rlags, scope, echoes_of(echoes, D[k]['grp_config'][0]), sig_scope=sg(D[k]['grp_config'][0]),
                          tau_rc=rc_of(rc, D[k]['grp_config'][0])) for k in keys}     # one period per segment (`ad_groups`)
     groups = {}
     for k in keys:
-        for i, pn in enumerate(D[k]['grp_config']):
-            groups.setdefault(share.get(str(pn), str(pn)), []).append((k, i))
+        for i, cfg in enumerate(D[k]['grp_config']):
+            groups.setdefault(share.get(str(cfg), str(cfg)), []).append((k, i))
     out = dict(taus=taus, rlags=rlags, scope=scope, C={}, rho={}, chi={}, segs={}, group={}, chi2={}, nbins={})
 
     def model(k, p, xa, aa, c):
@@ -292,7 +284,7 @@ def fit_ad_taps(D, keys, tap_min=TAP_MIN, tap_end=TAP_END, lam=TAP_LAM, mu=TAP_M
         return aa * g.nb * g.rebin(np.real(np.fft.ifft(np.fft.fft(bunch_shape(g, xa, p, 'agg2')) * PR[k]['B'] * (1 + c @ PR[k]['SH']))))
 
     blo, bhi = [AD_PAR[n][1] for n in shp], [AD_PAR[n][2] for n in shp]
-    for pn, bl in groups.items():
+    for cfg, bl in groups.items():
         segs = sorted({k for k, _ in bl})
         c, q0, w2 = np.zeros(nT), {}, {}
         Dt = np.diff(np.eye(nT), 2, axis=0)
@@ -330,28 +322,28 @@ def fit_ad_taps(D, keys, tap_min=TAP_MIN, tap_end=TAP_END, lam=TAP_LAM, mu=TAP_M
             if done:
                 break
         r = resid(q, c)
-        out['chi2'][pn], out['nbins'][pn] = float((r ** 2).sum()), len(r)
+        out['chi2'][cfg], out['nbins'][cfg] = float((r ** 2).sum()), len(r)
         for p_ in sorted({str(D[k]['grp_config'][i]) for k, i in bl}):
-            out['C'][p_], out['rho'][p_], out['group'][p_] = c, np.zeros(len(rlags)), pn
+            out['C'][p_], out['rho'][p_], out['group'][p_] = c, np.zeros(len(rlags)), cfg
             out['segs'][p_] = sorted({k for k, i in bl if str(D[k]['grp_config'][i]) == p_})
-            out['chi'][p_] = out['chi2'][pn] / out['nbins'][pn]
+            out['chi'][p_] = out['chi2'][cfg] / out['nbins'][cfg]
     return out
 
 
-def _fit_ad_taps_3b(D, keys, rt, lam, mu, scope, echoes, rc, share, sig_scope, tol=AD_TAPS_3B_TOL, n_max=AD_TAPS_3B_MAX, b_fit=None):
+def fit_ad_taps_3b(D, keys, rt, lam, mu, scope, echoes, rc, share, sig_scope, tol=AD_TAPS_3B_TOL, n_max=AD_TAPS_3B_MAX, b_fit=None):
     """3b taps (`fit_ad_taps` proc '3b'): per taps group, outer loop from the joint taps `rt` (same lags / groups): (1) b per segment = `ad_fit_fwd` on the
     segment's groups at ±`AD_FWD_N` σ_AD with the current taps; (2) taps on the full bunch period given those b (linear, x0 / amplitude per group refit,
     smoothness `lam`, ridge `mu`, errors scaled as `fit_ad_taps`); until max |Δ tap| < `tol` → `fit_ad_taps` output (+ n_outer {group}); `b_fit(d, K, n)` (dict with 'p') replaces `ad_fit_fwd` in (1)."""
     share = share or {}
     taus, rlags = rt['taus'], rt['rlags']
     nT = len(taus)
-    sg = (lambda pn: sig_scope.get(str(pn))) if isinstance(sig_scope, dict) else (lambda pn: sig_scope)
+    sg = (lambda cfg: sig_scope.get(str(cfg))) if isinstance(sig_scope, dict) else (lambda cfg: sig_scope)
     PR = {k: _resp_parts(D[k]['grid'], taus, rlags, scope, echoes_of(echoes, D[k]['grp_config'][0]), sig_scope=sg(D[k]['grp_config'][0]),
                          tau_rc=rc_of(rc, D[k]['grp_config'][0])) for k in keys}
     groups = {}
     for k in keys:
-        for i, pn in enumerate(D[k]['grp_config']):
-            groups.setdefault(share.get(str(pn), str(pn)), []).append((k, i))
+        for i, cfg in enumerate(D[k]['grp_config']):
+            groups.setdefault(share.get(str(cfg), str(cfg)), []).append((k, i))
     out = dict(rt, C=dict(rt['C']), chi={}, chi2={}, nbins={}, n_outer={})
     Dt = np.diff(np.eye(nT), 2, axis=0)
 
@@ -361,8 +353,8 @@ def _fit_ad_taps_3b(D, keys, rt, lam, mu, scope, echoes, rc, share, sig_scope, t
 
     for grp, bl in groups.items():
         segs = sorted({k for k, _ in bl})
-        pn0 = str(D[bl[0][0]]['grp_config'][bl[0][1]])
-        c = rt['C'][pn0].copy()
+        cfg0 = str(D[bl[0][0]]['grp_config'][bl[0][1]])
+        c = rt['C'][cfg0].copy()
         w2, xa = {}, {}
         for k, i in bl:          # error scale: χ²/n = 1 per group without taps (b, x0, amplitude free, full bunch period), as `fit_ad_taps`
             f0 = ad_fit_fwd(dict(D[k], **{n: v[i:i + 1] for n, v in D[k].items() if n.startswith('grp_')}), np.real(np.fft.ifft(PR[k]['B']))[None], n=99)
@@ -495,7 +487,7 @@ def _ad_q_out(x):
     return np.r_[x[:3], x[2], x[3:]] if AD_B_TIE else x
 
 
-def _resampler(ch, level, rng):
+def resampler(ch, level, rng):
     # index draws for `ad_bootstrap` / `ad_bootstrap_joint`: chunks with replacement (traces grouped by chunk), or traces one by one
     uc = np.unique(ch)
     if level == 'trace' or (level == 'auto' and len(uc) < AD_BOOT_MIN_CHUNKS):
@@ -668,25 +660,25 @@ def ad_term_products(path):
     acc = {}
     for store in (paths.STORE[1], paths.STORE[2]):
         for fn in sorted(glob.glob(f'{store}/run_*.npz')):
-            z = np.load(fn)
-            pns = ad_config(pd.to_datetime(z['clock_ms'].astype(np.int64), unit='ms'))      # record time
-            for i in np.where(z['status'] == 1)[0]:
-                r = _term_trace(z['samples'][i], z['trailer'][i]) if pns[i] else None
-                pn = pns[i]
-                if r is not None:
-                    for name, v in zip(('psd', 'vper', 'S', 'R', 'P'), r):
-                        acc.setdefault((pn, name), []).append(v)
+            with np.load(fn) as z:
+                cfgs = ad_config(pd.to_datetime(z['clock_ms'].astype(np.int64), unit='ms'))      # record time
+                for i in np.where(z['status'] == 1)[0]:
+                    r = _term_trace(z['samples'][i], z['trailer'][i]) if cfgs[i] else None
+                    cfg = cfgs[i]
+                    if r is not None:
+                        for name, v in zip(('psd', 'vper', 'S', 'R', 'P'), r):
+                            acc.setdefault((cfg, name), []).append(v)
     np.savez_compressed(path, U=TERM_U, f=np.fft.rfftfreq(at.BASELINE_SAMPLES, BIN_NS),
-                        **{f'{pn}|{name}': np.array(v, np.float32 if name in ('psd', 'S', 'R') else float) for (pn, name), v in acc.items()})
+                        **{f'{cfg}|{name}': np.array(v, np.float32 if name in ('psd', 'S', 'R') else float) for (cfg, name), v in acc.items()})
 
 
 def load_ad_term(path):
-    z = np.load(path)
-    out = {'U': z['U'], 'f': z['f']}
-    for key in z.files:
-        if '|' in key:
-            pn, name = key.split('|')
-            out.setdefault(pn, {})[name] = z[key].astype(float)
+    with np.load(path) as z:
+        out = {'U': z['U'], 'f': z['f']}
+        for key in z.files:
+            if '|' in key:
+                cfg, name = key.split('|')
+                out.setdefault(cfg, {})[name] = z[key].astype(float)
     return out
 
 

@@ -19,10 +19,10 @@ calibration/
     event_timestamps_run2.py  Run 2 registry (same layout)
     registry.py               window / label logic shared by the two registries
     stacking.py               figures: CSV loader, entry → bucket assignment, stacked-bunch fit
-    plot_helpers.py           figures: style, segment colours (+ black for unstable), per-chunk series
+    plot_helpers.py           figures: segment colours (+ black for unstable), per-chunk series, σ time series by segment (also used by data_mc)
     overview.py               figures: calibration outputs vs time, beam-condition markers (also used by true_bucket/sbnd_vs_ad)
     tables.py                 tech note tables: segments, time chunks (LaTeX)
-    paths.py                  input / output paths (`set_paths`), CSV writer
+    paths.py                  input / output paths (`set_paths`), CSV writer (`common/io.py`)
 ```
 
 ## Inputs, setup, run
@@ -48,12 +48,13 @@ One row per time chunk, in time order; uncalibrated time chunks are kept with em
 | `peak_positions`, `peak_pos_err` | positions of the 81 core buckets [ns] |
 | `edge_index`, `edge_positions`, `edge_pos_err` | partly filled edge buckets (≤ 2 per side): bucket index k (−2, −1 / 81, 82) and position |
 | `window_offset` | bucket number = fit index (or edge index) + `window_offset` (same number = same RF bucket in every time chunk) |
-| `period_chi2ndof`, `sigma_chi2ndof`, `n_buckets`, `fit_entries` | fit quality, buckets used, entries fitted |
+| `period_chi2ndof`, `sigma_chi2ndof`, `n_buckets`, `fit_entries` | fit quality, buckets used, entries fitted (= `entries`) |
 | `segment`, `segment_status`, `constants`, `bunch_condition`, `logs`, `skip_reason` | stacking segment (1, 2, …), its status (Stable / Unstable), Yes / LowStats / FitFailed, beam condition and supporting log, why skipped |
 
 How to apply it to an uncalibrated ntuple: `apply_calibration.ipynb`.
 
 ## Changing the calibration
 
-- Time-chunk boundaries, bad runs, segments, chunk labels: `lib/event_timestamps_run{1,2}.py`; segment names and colours: `common/segments.py` (`FINE_SPLITS`, `BAD_RUNS`, `SEGMENTS`, `CHUNK_NOTES`), then rerun `calibration.ipynb`
+- Time-chunk boundaries, bad runs, segments, chunk labels: `lib/event_timestamps_run{1,2}.py` (`FINE_SPLITS`, `BAD_RUNS`, `SEGMENTS`, `CHUNK_NOTES`); segment names and colours: `common/segments.py`; then rerun `calibration.ipynb`
 - Chunk size and fit settings: Setup cell of `calibration.ipynb` and the constants at the top of `lib/calib_fit_helpers.py`
+- Fit windows: each bucket ±8 bins (17 bins of 1 ns) about its bin, refit within ±3σ of the fitted centre; edge buckets ±4 bins; chunk σ and skewness ±3σ (`SIGMA_FIT_WINDOW`, the same window as the RWM trace fits, which the SBND vs raw AD comparison sets side by side); segment stack ±2.5σ (`stacking.stacked_bunch_fit`, the core of every Sec. 7-8 comparison)

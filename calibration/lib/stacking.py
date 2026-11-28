@@ -10,8 +10,9 @@ import ast
 import numpy as np
 import pandas as pd
 
-from calib_fit_helpers import (CALIB_INT_COLS, CALIB_LIST_COLS, _fit_asym_gaussian, _fit_gaussian_windowed,
-                               _gaussian_chi2ndof, asymmetric_gaussian)
+from calib_fit_helpers import CALIB_INT_COLS, CALIB_LIST_COLS, gaussian_chi2ndof
+from common.segments import chunk_mask
+from common.fit_primitives import asymmetric_gaussian, fit_asym_gaussian, fit_gaussian_windowed
 
 STATUSES = ('in_spill', 'before_spill', 'after_spill', 'bad_time', 'no_chunk')
 BAD_TIME = -9000   # opflash_t0_corrected_ns ≤ this = no corrected time (−9999)
@@ -80,7 +81,7 @@ def apply_to_tree(raw_df, db):
     run, ts, t = out['run'].values, out['ts'].values, out['bunch_corrected'].values
     bad = out['opflash_t0_corrected_ns'].values <= BAD_TIME
     for i, row in db.iterrows():
-        m = np.isin(run, row['run']) & (ts >= row['start'].to_datetime64()) & (ts <= row['end'].to_datetime64())
+        m = chunk_mask(out, row['run'], row['start'], row['end'])
         assert not (chunk[m] >= 0).any(), f'entry in two chunks (row {i})'
         chunk[m] = i
         status[m & bad] = 'bad_time'
@@ -96,7 +97,7 @@ def apply_to_tree(raw_df, db):
     return out
 
 
-def _asym_gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
+def _asymgaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
     """Neyman chi2/ndof of `asymmetric_gaussian` vs raw counts in `mask`; model scaled by the full histogram sum."""
     model_counts = asymmetric_gaussian(bins_mid[mask], *popt) * raw_counts.sum() * bin_width
     chi2 = np.sum(((raw_counts[mask] - model_counts) ** 2) / np.clip(raw_counts[mask], 1, None))
@@ -104,7 +105,7 @@ def _asym_gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
 
 
 def stacked_bunch_fit(resid, period, window_sigma=2.5, nbins=77):
-    """Stacked residuals of one segment → sym + asym Gaussian in a ±`window_sigma` window (2.5σ: 3σ pulls the fit into the tails).
+    """Stacked residuals of one segment → sym + asym Gaussian in a ±`window_sigma` window (2.5σ = the core of the segment comparisons; the chunk fits use ±3σ, as the RWM trace fits).
     - Returns dict: `mid`, `bw`, `n` (counts), `mask` (fit window), `xx` (curve x), `k` (density → entries / bin),
       `ps` / `es` (sym popt / errors), `chi_s`, `pa` / `ea` (asym popt / errors, σL = pa[3], σR = pa[4]), `chi_a`
     """
@@ -112,8 +113,8 @@ def stacked_bunch_fit(resid, period, window_sigma=2.5, nbins=77):
     mid, bw = (b[1:] + b[:-1]) / 2, b[1] - b[0]
     h, _ = np.histogram(resid, b, density=True)
     n, _ = np.histogram(resid, b)
-    ps, cs, mask = _fit_gaussian_windowed(mid, h, n, [0, h.max(), 0, 2], window_sigma)
-    pa, ca = _fit_asym_gaussian(mid, h, n, mask, ps)
+    ps, cs, mask = fit_gaussian_windowed(mid, h, n, [0, h.max(), 0, 2], window_sigma)
+    pa, ca = fit_asym_gaussian(mid, h, n, mask, ps)
     return dict(mid=mid, bw=bw, n=n, mask=mask, xx=np.linspace(mid[mask][0], mid[mask][-1], 400), k=len(resid) * bw,
-                ps=ps, es=np.sqrt(np.diag(cs)), chi_s=_gaussian_chi2ndof(mid, n, bw, ps, mask),
-                pa=pa, ea=np.sqrt(np.diag(ca)), chi_a=_asym_gaussian_chi2ndof(mid, n, bw, pa, mask))
+                ps=ps, es=np.sqrt(np.diag(cs)), chi_s=gaussian_chi2ndof(mid, n, bw, ps, mask),
+                pa=pa, ea=np.sqrt(np.diag(ca)), chi_a=_asymgaussian_chi2ndof(mid, n, bw, pa, mask))

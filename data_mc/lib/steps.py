@@ -70,9 +70,10 @@ def m1_match(m):
 
 
 def m2_true_bucket(n, tt, ff, seed=SEED_B):
-    """M2: t_b' per slice, one draw from b (grid tt, density ff): inverse CDF at a uniform v (bin-edge linear)."""
+    """M2: t_b' per slice, one draw from b (grid tt, density ff): inverse CDF at a uniform v (bin-edge linear); the same `seed` in every segment
+    (the slices are the same MC slices, so the draws repeat across segments)."""
     rng = np.random.default_rng(seed)
-    rng.random(n)
+    rng.random(n)   # first n uniforms skipped: keeps the random numbers of the tech note results
     v = rng.random(n)
     h = tt[1] - tt[0]
     c = np.concatenate([[0], np.cumsum(ff)])

@@ -1,19 +1,14 @@
 """Calibration outputs per time chunk vs time (tech note Sec. "Calibration Results", Fig. calib_results_overview): values and axis ranges,
 beam-condition markers and their legend handles; also used by the SBND vs raw AD comparison (`true_bucket/sbnd_vs_ad.ipynb`)."""
-from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 import event_timestamps_run1 as ev1
 import event_timestamps_run2 as ev2
-from plot_helpers import CONDITION_HANDLES, CONDITION_HANDLES_RUN2
 
 VALUES = {'sigma': r'$\sigma$ [ns]', 'rl_asym': r'$\sigma_R - \sigma_L$ [ns]', 'period': 'Period [ns]',
           'intercept': 'Period-Fit Intercept [ns]'}
 YLIMS = {'sigma': (1.2, 2.8), 'rl_asym': (-0.4, 1.0), 'period': (18.925, 18.945), 'intercept': (510, 545)}
 FMT = {'sigma': '%.2f', 'rl_asym': '%.2f', 'period': '%.3f', 'intercept': None}
-DROP_LABELS = {'Bunch Rotation Effective', 'Transition Chunk (not segmented)', 'Accelerator Works', 'Accelerator Studies'}
-MERGE_LABELS = {'Bunch Rotation Commissioning': 'Bunch Rotation ON / Narrow Bunch', 'LLRF Works': 'Accelerator Works',
-                'Water-Pump Offset Steps': 'Accelerator Works', 'Beam Faults / Reduced Beam': 'Accelerator Works'}
 RUN2A = (ev2.t00_run2a_start, ev2.t00_run2a_end)   # Production Run 2A (not processed)
 
 
@@ -30,23 +25,9 @@ def condition_markers(ax, shutdown):
 
 
 def conditions_handles():
-    """Legend handles + labels of the beam-condition markers (merged / dropped as `MERGE_LABELS` / `DROP_LABELS`) + Production Run 2A."""
-    groups = {}
-    for h in CONDITION_HANDLES + CONDITION_HANDLES_RUN2:
-        label = MERGE_LABELS.get(h.get_label(), h.get_label())
-        if label in DROP_LABELS:
-            continue
-        g = groups.setdefault(label, [])
-        if isinstance(h, Patch):
-            if not g:
-                g.append(Patch(color=h.get_facecolor()))
-        elif label == 'Accelerator Works':
-            if not g:
-                g.append(Line2D([], [], color='tab:red', linestyle='--', lw=0.8))
-        elif (h.get_color(), h.get_linestyle()) not in [(x.get_color(), x.get_linestyle()) for x in g]:
-            g.append(Line2D([], [], color=h.get_color(), linestyle=h.get_linestyle(), lw=0.8))
-    handles = [tuple(g) if len(g) > 1 else g[0] for g in groups.values()]
-    return handles + [Patch(color='tab:red', alpha=0.1)], list(groups) + ['Production Run 2A (not processed)']
+    """Legend handles + labels of the beam-condition markers (`condition_markers`)."""
+    return ([Patch(color='grey', alpha=0.3), Patch(color='tab:purple', alpha=0.3), Patch(color='tab:red', alpha=0.1)],
+            ['Beam Downtime >24h', 'Bunch Rotation ON / Narrow Bunch', 'Production Run 2A (not processed)'])
 
 
 def run_labels(ax, spans):

@@ -5,8 +5,9 @@
   (`reflection_models`); per trace D(t) = Y(t) − ρ D(t − T) − (h ⊛ Y)(t − 21 P + 1.5) (`bootstrap_trace`), bucket positions refit on D (`refit_positions`)
 - Step 3: buckets aligned on their positions, averaged per trace into 4 groups (head = buckets k = 5-19, Groups 1-3 = k = 21-41, 42-62, 63-80; `build_groups`)
 - Steps 4-5: H (1 MΩ) and correction taps fitted, R_AD per segment (`tb_context`); per group forward fit of agg2 ⊗ R_AD under `AD_B_COND` (`tb_fits`)
-- Step 6: b = amplitude-weighted mixture of the 4 group b (`group_mixture`) ⊗ G(s²) (`b_smear`, `AD_B_S2`); errors = bootstrap (`tb_bootstrap`),
-  extraction-choice variants with s² retuned per variant (`tb_systematics`, `s2_tune`), time slices, ripple (`tb_ripple_closure`) → `tb_uncertainty`, `tb_covariance`
+- Step 6: b = amplitude-weighted mixture of the 4 group b (`group_mixture`) ⊗ G(s²) (`b_smear`, AD configs `AD_B_S2_CONFIGS`); s² tuned on SBND data
+  (`s2_tune`, inputs `s2_inputs.s2_inputs` + `s2_ad_weights`), applied by `with_s2`; errors = bootstrap (`tb_bootstrap`), extraction-choice variants with s² retuned
+  per variant (`tb_systematics`), time slices, ripple (`tb_ripple_closure`) → `tb_uncertainty`, `tb_covariance`
 """
 import numpy as np
 from scipy.optimize import least_squares
@@ -14,18 +15,19 @@ from scipy.special import gamma
 
 import paths
 import ad_trace as at
+from common.ad_configs import AD_CLIPPED, AD_CONFIGS
 from segments import select_chunks
 from ad_response import (AD_B_TIE, BIN_NS, N_BUCKETS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, ad_config, rt_group, trace_profiles,
                          Grid, bunch_shape, bunch_rms, ad_groups, ad_kernels_configs, ad_fit_fwd, ad_window,
                          AD_FWD_N, SEGMENTS, BL, ECHOES, AD_BOOT, AD_H1M, AD_H1M_HANDLE, AD_H1M_TAU_VAR, AD_H1M_NECHO_VAR,
-                         AD_TAPS_PROC, AD_B_MIN, fit_ad_taps, fit_ad_h1m, h1m_instrument, bunch_side_rms, _resampler,
-                         AD_B_COND, AD_B_S2, AD_TAPS_SHARE, AD_SCOPE_FORM, TAP_LAM, TAP_MU, TAP_SETS, RC_TAU, PAR, _fit_ad_taps_3b, SUB)
+                         AD_TAPS_PROC, AD_B_MIN, fit_ad_taps, fit_ad_h1m, h1m_instrument, bunch_side_rms, resampler,
+                         AD_B_COND, AD_B_S2_CONFIGS, AD_TAPS_SHARE, AD_SCOPE_FORM, TAP_LAM, TAP_MU, TAP_SETS, RC_TAU, PAR, fit_ad_taps_3b, SUB)
 
 TB_HEAD_FIRST = 6                                   # first bucket of the head group, 1-based (6 = bucket k = 5): k = 0-4 = bucket-filling ramp after the notch
 TB_RT_TAU = np.arange(-3.0, 15.0 + 1e-9, BIN_NS)    # round-trip FIR lags [ns] after 21 P − 1.5 (< P: no aliasing with the next bunch)
 TB_END_X = np.arange(-40.0, 130.0, BIN_NS)              # end-of-spill window [ns from the last core bunch]
 TB_SHORT_T = (14.0, 20.0)                           # short-reflection delay scan [ns]
-AD_CONFIGS_USED = ('1.1', '1.3', '2.1', '2.2')   # AD configs with traces in the extraction (AD config 1.2 clipped)
+AD_CONFIGS_USED = tuple(cfg for cfg in AD_CONFIGS if cfg not in AD_CLIPPED)   # AD configs with traces in the extraction
 TB_SAVE_PARS = ('sl', 'sr', 'bl', 'br', 'rms_left', 'rms_right', 'rms', 'side_L', 'side_R', 'LmR')   # whole-spill product: agg2 to the mixture, its per-side RMS, mixture full RMS
 TB_WIN_SYST = {'lo': 2.25, 'hi': 2.75}                        # window systematic ±0.25 σ_AD around `AD_FWD_N` (b only, taps fixed), kept per side
 TB_FLOOR = 0.01                                               # 'weights' variant: error floor (f · group peak)² of the conditioned fits, b only
@@ -49,7 +51,7 @@ def _bucket_histograms(t, s, pos, P, valid):
     m = (t >= pos[0] - P / 2) & (t < pos[-1] + P / 2) & valid
     tt, yy = t[m], s[m]
     ii = np.clip(np.searchsorted(pos, tt), 1, len(pos) - 1)
-    near = np.where(np.abs(tt - pos[ii - 1]) < np.abs(tt - pos[ii]), ii - 1, ii)
+    near = np.where(np.abs(tt - pos[ii - 1]) <= np.abs(tt - pos[ii]), ii - 1, ii)   # ties to the earlier bucket
     edges = np.arange(-P / 2, P / 2 + BIN_NS, BIN_NS)
     bi = np.searchsorted(edges, tt - pos[near], side='right') - 1
     bi[(tt - pos[near]) == edges[-1]] = len(edges) - 2
@@ -63,26 +65,26 @@ def _traces(run):
     """Yield (segment key, chunk row index j, row, baseline-subtracted samples, raw, bucket positions, amplitudes, trailing edge) for every
     usable trace of the analysis segments (`segments.select_chunks`); tail reference = the last bucket (core or fitted edge) above half the
     median bucket amplitude, None if a weaker bucket follows it (no clean tail)."""
-    bk = np.load(paths.buckets_npz(run), allow_pickle=True)
-    for key, ch in select_chunks(run).items():
-        rows = ch['ad']
-        st = at.read_store(paths.STORE[run], sorted(rows['run'].unique()))
-        idx = {(int(r), int(e), int(ts)): k for k, (r, e, ts) in enumerate(zip(st['run'], st['event'], st['ts_ns']))}
-        for j, (_, r) in enumerate(rows.iterrows()):
-            k = idx.get((int(r['run']), int(r['event']), int(r['ts'].value)))
-            pos = bk['peak_positions'][r['i']]
-            if k is None or not np.isfinite(pos).all() or abs(np.median(np.diff(pos)) - r['period']) > 0.2:
-                continue
-            raw = st['samples'][k]
-            ep, ea = bk['edge_positions'][r['i']], bk['edge_amp'][r['i']]
-            fe = np.isfinite(ep) & np.isfinite(ea)
-            tk, ak = np.r_[pos, ep[fe]], np.r_[bk['bucket_amp'][r['i']], ea[fe]]
-            ok = np.isfinite(tk) & np.isfinite(ak)
-            tk, ak = tk[ok], ak[ok]
-            last = tk[ak > 0.5 * np.median(ak)].max()
-            last = None if (tk > last + 5).any() else last
-            yield key, j, r, raw.astype(float) - np.median(raw[:at.BASELINE_SAMPLES]), raw, pos, bk['bucket_amp'][r['i']], last
-        del st
+    with np.load(paths.buckets_npz(run), allow_pickle=True) as bk:
+        for key, ch in select_chunks(run).items():
+            rows = ch['ad']
+            st = at.read_store(paths.STORE[run], sorted(rows['run'].unique()))
+            idx = {(int(r), int(e), int(ts)): k for k, (r, e, ts) in enumerate(zip(st['run'], st['event'], st['ts_ns']))}
+            for j, (_, r) in enumerate(rows.iterrows()):
+                k = idx.get((int(r['run']), int(r['event']), int(r['ts'].value)))
+                pos = bk['peak_positions'][r['i']]
+                if k is None or not np.isfinite(pos).all() or abs(np.median(np.diff(pos)) - r['period']) > 0.2:
+                    continue
+                raw = st['samples'][k]
+                ep, ea = bk['edge_positions'][r['i']], bk['edge_amp'][r['i']]
+                fe = np.isfinite(ep) & np.isfinite(ea)
+                tk, ak = np.r_[pos, ep[fe]], np.r_[bk['bucket_amp'][r['i']], ea[fe]]
+                ok = np.isfinite(tk) & np.isfinite(ak)
+                tk, ak = tk[ok], ak[ok]
+                last = tk[ak > 0.5 * np.median(ak)].max()
+                last = None if (tk > last + 5).any() else last
+                yield key, j, r, raw.astype(float) - np.median(raw[:at.BASELINE_SAMPLES]), raw, pos, bk['bucket_amp'][r['i']], last
+            del st
 
 
 def end_of_spill_tails(runs=(1, 2)):
@@ -94,11 +96,11 @@ def end_of_spill_tails(runs=(1, 2)):
         for key, j, r, s, raw, pos, amp, last in _traces(run):
             if last is None or last + TB_END_X[-1] >= t[-1]:
                 continue
-            pn = str(ad_config(np.array([r['ts'].to_datetime64()]))[0])
+            cfg = str(ad_config(np.array([r['ts'].to_datetime64()]))[0])
             y = s.copy(); y[raw >= at.ADC_MAX] = np.nan
-            acc.setdefault(pn, []).append((np.interp(last + TB_END_X, t, y) / np.nanmedian(amp), r['period']))
-    return {pn: dict(y=np.nanmean([a for a, _ in v], 0), e=np.nanstd([a for a, _ in v], 0) / np.sqrt(len(v)), n=len(v), P=float(np.median([p for _, p in v])))
-            for pn, v in acc.items()}
+            acc.setdefault(cfg, []).append((np.interp(last + TB_END_X, t, y) / np.nanmedian(amp), r['period']))
+    return {cfg: dict(y=np.nanmean([a for a, _ in v], 0), e=np.nanstd([a for a, _ in v], 0) / np.sqrt(len(v)), n=len(v), P=float(np.median([p for _, p in v])))
+            for cfg, v in acc.items()}
 
 
 def reflected_spill(y, e, P):
@@ -154,10 +156,10 @@ TB_RT_LEFTOVER = {'2.1': -0.027263}             # in-spill round-trip lag left a
 def reflection_models(T, tails, configs, leftover=TB_RT_LEFTOVER):
     """{AD config: dict(h (round-trip FIR), short (δ T, ρ))} from the b-free probes; `leftover` ({AD config: ns}, {} = none) adds the fixed
     round-trip delay `delay` (`rt_delay`) used by `bootstrap_trace`; None = per-trace 21 P − 1.5."""
-    out = {pn: dict(h=round_trip_fir(T, pn)[0], short=short_reflection(tails[pn])) for pn in configs if pn in tails and pn in T}
+    out = {cfg: dict(h=round_trip_fir(T, cfg)[0], short=short_reflection(tails[cfg])) for cfg in configs if cfg in tails and cfg in T}
     if leftover is not None:
-        for pn, m in out.items():
-            m['delay'] = rt_delay(T, pn, leftover.get(pn, 0.0))
+        for cfg, m in out.items():
+            m['delay'] = rt_delay(T, cfg, leftover.get(cfg, 0.0))
     return out
 
 
@@ -216,7 +218,9 @@ def corrected_histograms(models, runs=(1, 2), positions='corrected', keep_sub=Fa
     t = np.arange(at.N_SAMPLES) * BIN_NS
     out, tl = {}, {}
     for run in runs:
-        bk = np.load(paths.buckets_npz(run), allow_pickle=True) if positions == 'corrected' else None
+        if positions == 'corrected':
+            with np.load(paths.buckets_npz(run), allow_pickle=True) as z:
+                bsig = z['bucket_sigma']
         cur, W = None, None
         for key, j, r, s, raw, pos, amp, last in _traces(run):
             if key != cur:
@@ -224,9 +228,9 @@ def corrected_histograms(models, runs=(1, 2), positions='corrected', keep_sub=Fa
                     out[cur] = {n: np.array(v) for n, v in W.items()}
                 cur, W = key, {n: [] for n in ('S', 'N', 'amp', 'period', 'amp_med', 'amp_sum', 'chunk', 'ts', 'row')
                                + (('dpos',) if positions == 'corrected' else ()) + (('S_sub',) if keep_sub else ())}
-            pn = str(ad_config(np.array([r['ts'].to_datetime64()]))[0])
-            D = bootstrap_trace(s, r['period'], models[pn]) if pn in models else s
-            pc, Pc = (refit_positions(t, D, raw < at.ADC_MAX, pos, bk['bucket_sigma'][r['i']]) if positions == 'corrected' and pn in models
+            cfg = str(ad_config(np.array([r['ts'].to_datetime64()]))[0])
+            D = bootstrap_trace(s, r['period'], models[cfg]) if cfg in models else s
+            pc, Pc = (refit_positions(t, D, raw < at.ADC_MAX, pos, bsig[r['i']]) if positions == 'corrected' and cfg in models
                       else (pos, r['period']))
             S_, N_ = _bucket_histograms(t, D, pc, Pc, raw < at.ADC_MAX)
             if positions == 'corrected':
@@ -236,25 +240,25 @@ def corrected_histograms(models, runs=(1, 2), positions='corrected', keep_sub=Fa
             W['S'].append(S_); W['N'].append(N_); W['amp'].append(amp); W['period'].append(Pc)
             W['amp_med'].append(np.nanmedian(amp)); W['amp_sum'].append(np.nansum(amp)); W['chunk'].append(r['chunk'])
             W['ts'].append(r['ts'].to_datetime64()); W['row'].append(j)
-            if pn in models and last is not None and last + TB_END_X[-1] < t[-1]:
+            if cfg in models and last is not None and last + TB_END_X[-1] < t[-1]:
                 Dn = D.copy(); Dn[raw >= at.ADC_MAX] = np.nan
-                tl.setdefault(pn, []).append(np.interp(last + TB_END_X, t, Dn) / np.nanmedian(amp))
+                tl.setdefault(cfg, []).append(np.interp(last + TB_END_X, t, Dn) / np.nanmedian(amp))
         if cur is not None:
             out[cur] = {n: np.array(v) for n, v in W.items()}
-    return out, {pn: dict(y=np.nanmean(v, 0), n=len(v)) for pn, v in tl.items()}
+    return out, {cfg: dict(y=np.nanmean(v, 0), n=len(v)) for cfg, v in tl.items()}
 
 
 def build_groups(d, w):
     """Segment `d` (`segments.segment_inputs`, one AD config) with its groups rebuilt from the per-bucket histograms `w` (corrected or not): one group per round-trip group
     (`group_mask`: head from `TB_HEAD_FIRST`), mean ÷ median amplitude ± scatter / √n; `grp_m` = group."""
     g, per = d['grid'], ad_config(w['ts'])
-    pn = str(d['grp_config'][0])
-    tr = per == pn
+    cfg = str(d['grp_config'][0])
+    tr = per == cfg
     Y, E = [], []
     for m in range(N_GROUPS):
         pm = trace_profiles({n: v[tr] for n, v in w.items()}, g, group_mask(d['P'], m))
         Y.append(pm.mean(0)); E.append(pm.std(0, ddof=1) / np.sqrt(len(pm)))
-    return dict(d, grp_Y=np.array(Y), grp_E=np.array(E), grp_config=np.array([pn] * N_GROUPS), grp_m=np.arange(N_GROUPS),
+    return dict(d, grp_Y=np.array(Y), grp_E=np.array(E), grp_config=np.array([cfg] * N_GROUPS), grp_m=np.arange(N_GROUPS),
                 grp_n=np.full(N_GROUPS, tr.sum()), grp_c=np.full(N_GROUPS, 1 / N_GROUPS))
 
 
@@ -274,7 +278,7 @@ def _mix_on_grid(G, mix):
 
 
 def b_smear(mix, s2, P):
-    """True bucket b of the MC: `group_mixture` result (x₀ frame) ⊗ G(s2) (`AD_B_S2` of the AD config, periodic on `Grid(P)`), recentred on the mode, moments and agg2 refit;
+    """True bucket b of the MC: `group_mixture` result (x₀ frame) ⊗ G(s2) (tuned s², AD configs `AD_B_S2_CONFIGS`; periodic on `Grid(P)`), recentred on the mode, moments and agg2 refit;
     s2 = 0 → `mix` unchanged."""
     if not s2:
         return mix
@@ -470,14 +474,14 @@ def ad_cond_fits(d, K, base, cond=AD_B_COND, n=AD_FWD_N, n_start=None):
 
 
 def ad_taps_cond(head, keys, rt, cond=AD_B_COND, lam=TAP_LAM, mu=TAP_MU, scope=AD_SCOPE_FORM, echoes=ECHOES):
-    """Taps refit (`_fit_ad_taps_3b` from `rt`, shared 50 Ω groups) with the head b under `cond` per head (β range, σL ≤ σR, position; shared shape does not apply to one group), 3 starts;
+    """Taps refit (`fit_ad_taps_3b` from `rt`, shared 50 Ω groups) with the head b under `cond` per head (β range, σL ≤ σR, position; shared shape does not apply to one group), 3 starts;
     `lam`, `mu`, `scope`, `echoes` as the `fit_ad_taps` call that made `rt` (error variants: `TAP_SETS`, scope form, echo sets)."""
     c = dict(cond, shared=False)
 
     def b_fit(d, K, n):
         return dict(p=ad_cond_fits(d, K, [ad_fit_fwd(d, K, n)], c, n, n_start=3)[0]['p'])
 
-    return _fit_ad_taps_3b(head, [k for k in keys if str(head[k]['grp_config'][0]) in AD_TAPS_SHARE], rt, lam, mu, scope, echoes, RC_TAU, AD_TAPS_SHARE, None, b_fit=b_fit)
+    return fit_ad_taps_3b(head, [k for k in keys if str(head[k]['grp_config'][0]) in AD_TAPS_SHARE], rt, lam, mu, scope, echoes, RC_TAU, AD_TAPS_SHARE, None, b_fit=b_fit)
 
 
 def tb_context(data, wb, keys=None, fitted=None):
@@ -490,7 +494,7 @@ def tb_context(data, wb, keys=None, fitted=None):
     HF = fit_ad_h1m(HEAD[AD_H1M_HANDLE[0]], HEAD[AD_H1M_HANDLE[1]]) if fitted is None else fitted['HF']
     H1MF = {AD_H1M['config']: (AD_H1M['base'], h1m_instrument(HF['p']))}
     RTF = ad_taps_cond(HEAD, keys, fit_ad_taps(HEAD, keys)) if fitted is None else fitted['RTF']
-    RRF = {pn: RTF for pn in RTF['C']}
+    RRF = {cfg: RTF for cfg in RTF['C']}
     WTG = {}
     for k in keys:
         w = np.array([np.nansum(wb[k]['amp'][:, group_mask(DSF[k]['P'], m)]) for m in range(N_GROUPS)])
@@ -537,12 +541,12 @@ def mean_offsets(P, ps):
 def tb_fits(ctx, k, K=None, d=None, wt=None, n=AD_FWD_N, q0=None, cond=AD_B_COND, s2=None, floor=0.0, align='x0'):
     """Steps 5-6 for segment `k`: agg2 ⊗ R_AD per group at ±`n` σ_AD under `cond` (`ad_cond_fits`, warm starts = free fits `best_group_fit`), mixture
     of the group b (`group_mixture`, weights `wt`) ⊗ G(s2) (`b_smear`) → dict(fg, mix, mix_ad (before the smear), s2);
-    `K` / `d` / `wt` default to the nominal context; `s2` None = `AD_B_S2` of the AD config; error variants: `floor` (error floor of the conditioned fits, `floored`; start fits unfloored),
+    `K` / `d` / `wt` default to the nominal context; `s2` None = the tuned s² of the context (`ctx['S2']`, 0 before the tune) for the AD configs in `AD_B_S2_CONFIGS`, else 0; error variants: `floor` (error floor of the conditioned fits, `floored`; start fits unfloored),
     `align` 'x0' (nominal: x₀ frame) or 'mean' (each group's mean at 0, `mean_offsets`)"""
     K = ctx['KF'][k] if K is None else K
     d = ctx['DSF'][k] if d is None else d
     wt = ctx['WTG'][k] if wt is None else wt
-    s2 = AD_B_S2.get(str(d['grp_config'][0]), 0.0) if s2 is None else s2
+    s2 = (ctx.get('S2', 0.0) if str(d['grp_config'][0]) in AD_B_S2_CONFIGS else 0.0) if s2 is None else s2
     bk = [ad_groups(d, K, groups=(m,)) for m in range(N_GROUPS)]
     base = [best_group_fit(dm, km, n, None if q0 is None else q0[m]) for m, (dm, km) in enumerate(bk)]
     fg = ad_cond_fits(floored(d, floor) if floor else d, K, base, cond, n, None if q0 is None else 3)
@@ -574,13 +578,14 @@ def _tb_group(d, prof, idx):
 def tb_bootstrap(ctx, wb, fits, n_boot=AD_BOOT, seed=0, level='auto'):
     """Statistical error of the true bucket b: per resample the traces of every segment are redrawn (chunk level, trace level below
     `AD_BOOT_MIN_CHUNKS`), groups rebuilt, H refit on the resampled corrected handle heads (warm start), per-group b refit (warm start),
-    mixture with the resampled amplitude weights → {key: array [n_boot, `TB_SAVE_PARS`]}; taps fixed (their choice is a systematic)."""
+    mixture with the resampled amplitude weights → ({key: array [n_boot, `TB_SAVE_PARS`]} at the s² of the context, {key: [b before s² per resample]});
+    taps fixed (their choice is a systematic)."""
     rng = np.random.default_rng(seed)
     keys = ctx['keys']
     TP = {k: _tb_trace_profiles(ctx['DSF'][k], wb[k]) for k in keys}
-    draw = {k: _resampler(TP[k][2], level, rng) for k in keys}
+    draw = {k: resampler(TP[k][2], level, rng) for k in keys}
     k21 = [k for k in keys if str(ctx['DSF'][k]['grp_config'][0]) == AD_H1M['config']]
-    out = {k: [] for k in keys}
+    out, pre = {k: [] for k in keys}, {k: [] for k in keys}
     for _ in range(n_boot):
         idx = {k: draw[k]() for k in keys}
         Db = {k: _tb_group(ctx['DSF'][k], TP[k][0], idx[k]) for k in keys}
@@ -591,11 +596,32 @@ def tb_bootstrap(ctx, wb, fits, n_boot=AD_BOOT, seed=0, level='auto'):
             wt = np.nansum(TP[k][1][idx[k]], 0)
             f = tb_fits(ctx, k, K=K21.get(k, ctx['KF'][k]), d=Db[k], wt=wt / wt.sum(), q0=[g['q'] for g in fits[k]['fg']])
             out[k].append([tb_values(f['mix'])[p] for p in TB_SAVE_PARS])
-    return {k: np.array(v) for k, v in out.items()}
+            pre[k].append(f['mix_ad'])
+    return {k: np.array(v) for k, v in out.items()}, pre
+
+
+def s2_ad_weights(fits, boot, keys):
+    """AD statistical error of the b variance of every segment without s² (the 50 Ω reference of `s2_tune`): 2 · RMS · bootstrap RMS error → {segment: ns²}."""
+    i = TB_SAVE_PARS.index('rms')
+    return {k[1]: float(2 * fits[k]['mix']['rms'] * np.std(boot[k][:, i])) for k in keys}
+
+
+def with_s2(ctx, fits, boot_pre, s2):
+    """Tuned s² applied: context (`ctx['S2']`, default of `tb_fits`), fits (b = before-s² b ⊗ G(s²)) and bootstrap values of the AD configs in `AD_B_S2_CONFIGS`
+    → (fits, bootstrap {key: array [n_boot, `TB_SAVE_PARS`]})."""
+    ctx['S2'] = s2
+    F, B = dict(fits), {}
+    for k in ctx['keys']:
+        if str(ctx['DSF'][k]['grp_config'][0]) not in AD_B_S2_CONFIGS:
+            continue
+        P = ctx['DSF'][k]['P']
+        F[k] = dict(fits[k], mix=b_smear(fits[k]['mix_ad'], s2, P), s2=s2)
+        B[k] = np.array([[tb_values(b_smear(m, s2, P))[p] for p in TB_SAVE_PARS] for m in boot_pre[k]])
+    return F, B
 
 
 # ---------------- s² tune (AD config 2.1 width) ----------------
-def _s2_mom(x, y, W):
+def s2_moments(x, y, W):
     # windowed moments ±W about the iterated centroid → dict(var, LmR, m3, m4, n)
     c = x[np.argmax(y)]
     for _ in range(40):
@@ -619,7 +645,7 @@ def _s2_smear(t, f, s2):
 def _s2_implied(t, f, st):
     # σ_det² that makes the windowed variance of f ⊗ G(σ_det²) equal the SBND stack's (NaN: no root in 0-4 ns²)
     from scipy.optimize import brentq
-    fn = lambda s2: _s2_mom(*_s2_smear(t, f, s2), st['W'])['var'] - st['var']
+    fn = lambda s2: s2_moments(*_s2_smear(t, f, s2), st['W'])['var'] - st['var']
     try:
         return brentq(fn, 0.0, 4.0, xtol=1e-4)
     except ValueError:
@@ -634,16 +660,16 @@ def _s2_gconv(tt, ff, s2):
 
 
 def _s2_dnu(tt, ff, dn):
-    # density ⊗ D_ν (MC ν reco − true time, frame median removed), periodic on the density grid
+    # density ⊗ D_ν (MC true ν time at the front face − true proton time, median removed), periodic on the density grid
     h, n = tt[1] - tt[0], len(tt)
     kd = np.bincount(np.round(dn / h).astype(int) % n, minlength=n).astype(float)
     return tt, np.clip(np.real(np.fft.ifft(np.fft.fft(ff) * np.fft.fft(kd / kd.sum()))), 0, None)
 
 
 def s2_tune(mix, inp, tuned, scan=S2_SCAN):
-    """One s² for the `tuned` segments (the `AD_B_S2` AD configs: AD config 2.1 wide, normal_a, narrow) from the pre-smear true bucket b `mix` {key: dict(tt, ff)}:
-    implied σ_det² per segment (b ⊗ D_ν ⊗ G vs the SBND AD-matched ±2.5σ windowed variance, native bins); reference = error-weighted mean over the other
-    (50 Ω, s² = 0) segments, w = 1 / (SBND evar² + AD-stat²) (frozen `inp['ead']`); s² = zero of the mean (implied − reference) of the tuned segments along `scan`
+    """One s² for the `tuned` segments (the `AD_B_S2_CONFIGS` AD configs: AD config 2.1 wide, normal_a, narrow) from the pre-smear true bucket b `mix` {key: dict(tt, ff)}:
+    implied σ_det² per segment (b ⊗ D_ν ⊗ G vs the SBND windowed variance, `s2_inputs`, native bins); reference = error-weighted mean over the other
+    (50 Ω, s² = 0) segments, w = 1 / (SBND evar² + AD-stat²) (`inp['ead']`, `s2_ad_weights`); s² = zero of the mean (implied − reference) of the tuned segments along `scan`
     → dict(s2 (NaN: no sign change), per {seg: own zero}, ref, ref_err, chi2, ok)."""
     tuned = [k for k in mix if k in tuned]
     refk = [k for k in mix if k not in tuned]
@@ -670,16 +696,16 @@ def taps_variants_cond(head, keys, rt):
     for n in ('strong', 'from5'):
         kw = TAP_SETS[n]
         r = ad_taps_cond(head, keys, fit_ad_taps(head, keys, **kw), lam=kw.get('lam', TAP_LAM), mu=kw.get('mu', TAP_MU))
-        out[n] = {pn: r for pn in r['C']}
-    lo = {pn: rt for pn in rt['C']}
+        out[n] = {cfg: r for cfg in r['C']}
+    lo = {cfg: rt for cfg in rt['C']}
     per = {str(head[k]['grp_config'][0]): rt['group'][str(head[k]['grp_config'][0])] for k in keys if str(head[k]['grp_config'][0]) in rt['group']}
-    for pn, g in per.items():
-        others = [p for p, g_ in per.items() if g_ == g and p != pn]
+    for cfg, g in per.items():
+        others = [p for p, g_ in per.items() if g_ == g and p != cfg]
         if not others:
             continue
         ko = [k for k in keys if str(head[k]['grp_config'][0]) in others]
         r = ad_taps_cond(head, ko, fit_ad_taps(head, ko))
-        lo[pn] = dict(r, C={pn: r['C'][others[0]]}, rho={pn: r['rho'][others[0]]})
+        lo[cfg] = dict(r, C={cfg: r['C'][others[0]]}, rho={cfg: r['rho'][others[0]]})
     out['leave-one-period-out'] = lo
     return out
 
@@ -692,15 +718,14 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
       scope: `TB_SCOPE_VAR` (taps refit + `ad_taps_cond`); alignment: mean-aligned mixture; H(2.1): τ_in `AD_H1M_TAU_VAR`, `AD_H1M_NECHO_VAR` echoes;
       H skew: H refit with the k3 nuisance; s2: the lowest / highest per-segment zero of the nominal tune (smear only);
       reflection (`traces` = `segment_traces`, `rmod` = `reflection_models`): `TB_RFL_VAR` on every AD config at once, histograms with positions refit, then H and taps refit (`tb_context`)
-    - time: `n_slices` chunk slices per segment, s² = `AD_B_S2` (per segment, no retune); bootstrap and ripple: separate (`tb_bootstrap`, `tb_ripple_closure`)
+    - time: `n_slices` chunk slices per segment, s² = the tuned s² of the context (no retune); bootstrap and ripple: separate (`tb_bootstrap`, `tb_ripple_closure`)
     → dict(nominal (tune), ref {key: values}, variants [dict(group, name, side, s2, s2_ok, vals {key: values}, pins {key: [pins per group]}, start {key: bool})], slc)"""
     keys = ctx['keys']
     DSF, HEAD, RRF, H1MF = ctx['DSF'], ctx['HEAD'], ctx['RRF'], ctx['H1MF']
     q0 = {k: [g['q'] for g in fits[k]['fg']] for k in keys}
-    pn_of = {k: str(DSF[k]['grp_config'][0]) for k in keys}
-    smeared = [k for k in keys if AD_B_S2.get(pn_of[k], 0.0)]
+    cfg_of = {k: str(DSF[k]['grp_config'][0]) for k in keys}
+    smeared = [k for k in keys if cfg_of[k] in AD_B_S2_CONFIGS]
     P = {k: DSF[k]['P'] for k in keys}
-    t0 = __import__('time').time()
 
     def tune(F):
         return s2_tune({k: F[k]['mix_ad'] for k in keys}, s2in, smeared)
@@ -717,7 +742,7 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         tn = tune(F) if s2 is None else dict(s2=s2, ok=True)
         out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], vals=values(F, tn['s2']),
                         pins={k: [g['pins'] for g in F[k]['fg']] for k in keys}, start={k: any(g.get('start_flag', False) for g in F[k]['fg']) for k in keys}))
-        log(f"[{__import__('time').time() - t0:.0f} s] {group}: {name}: s² {tn['s2']:.4f}" + ('' if tn['ok'] else ' (tune FAILED)')
+        log(f"{group}: {name}: s² {tn['s2']:.4f}" + ('' if tn['ok'] else ' (tune FAILED)')
             + ' | Δrms ' + ' '.join(f"{k[1]} {out[-1]['vals'][k]['rms'] - ref[k]['rms']:+.4f}" for k in keys))
 
     def refit(K=None, d=None, wt=None, ks=None, **kw):
@@ -727,7 +752,7 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
 
     def kern(rt, echoes=ECHOES, ks=None, h1m=H1MF, **kw):
         ks = keys if ks is None else ks
-        return ad_kernels_configs(DSF, ks, rt if all(isinstance(v, dict) and 'C' in v for v in rt.values()) else {pn: rt for pn in rt['C']}, echoes=echoes, h1m=h1m, **kw)
+        return ad_kernels_configs(DSF, ks, rt if all(isinstance(v, dict) and 'C' in v for v in rt.values()) else {cfg: rt for cfg in rt['C']}, echoes=echoes, h1m=h1m, **kw)
 
     log(f"nominal tune: s² {nom['s2']:.4f}, zeros " + ' '.join(f'{s} {v:.3f}' for s, v in nom['per'].items()) + f", ref {nom['ref']:.4f} ± {nom['ref_err']:.4f}")
     for side, n_ in TB_WIN_SYST.items():
@@ -737,7 +762,7 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
     zs = [v for v in nom['per'].values() if np.isfinite(v)]
     for nm, s2v in (('lowest per-segment zero', min(zs)), ('highest per-segment zero', max(zs))):
         record('s2', f'{nm} {s2v:.3f}', fits, s2=s2v)
-    k21 = [k for k in keys if pn_of[k] == AD_H1M['config']]
+    k21 = [k for k in keys if cfg_of[k] == AD_H1M['config']]
     h21, h22 = HEAD[AD_H1M_HANDLE[0]], HEAD[AD_H1M_HANDLE[1]]
     HV = [(f'τ_in {t:g} ns', fit_ad_h1m(h21, h22, t, start=ctx['HF']['p'])) for t in AD_H1M_TAU_VAR]
     HV += [(f'{ne} echo differences', fit_ad_h1m(h21, h22, n_echo=ne, start=ctx['HF']['p'])) for ne in AD_H1M_NECHO_VAR]
@@ -763,14 +788,14 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         for nm, v in TB_RFL_VAR:
             wv = {}
             for k in keys:
-                pn = pn_of[k]
-                mdl = dict(rmod[pn], short=dict(rmod[pn]['short'], rho=v.get('rho', 1.0) * rmod[pn]['short']['rho']), **{a: b for a, b in v.items() if a != 'rho'})
+                cfg = cfg_of[k]
+                mdl = dict(rmod[cfg], short=dict(rmod[cfg]['short'], rho=v.get('rho', 1.0) * rmod[cfg]['short']['rho']), **{a: b for a, b in v.items() if a != 'rho'})
                 wv[k] = variant_histograms(traces[k], mdl, refit=True)[0]      # all traces: `build_groups` keeps the AD config of the segment, WTG sums every trace
             cv = tb_context(data, wv, keys)
             record('reflection', nm, {k: tb_fits(cv, k, q0=q0[k], s2=0.0) for k in keys})
             hp, hp0 = cv['HF']['p'], ctx['HF']['p']
             dp = max((abs(float(hp[a]) - float(hp0[a])) for a in hp0 if a in hp), default=np.nan)
-            dc = max(float(np.max(np.abs(np.asarray(cv['RTF']['C'][pn]) - np.asarray(ctx['RTF']['C'][pn])))) for pn in ctx['RTF']['C'])
+            dc = max(float(np.max(np.abs(np.asarray(cv['RTF']['C'][cfg]) - np.asarray(ctx['RTF']['C'][cfg])))) for cfg in ctx['RTF']['C'])
             out[-1].update(hf=dict(chi2=cv['HF']['chi2'], p=cv['HF']['p']), rtf_c=cv['RTF']['C'])
             log(f"    {nm}: H χ² {cv['HF']['chi2']:.4g} (nominal {ctx['HF']['chi2']:.4g}), H max |Δp| {dp:.3g} ({len(hp)} / {len(hp0)} pars), taps max |ΔC| {dc:.3g}")
     slc = {}
@@ -782,7 +807,7 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
             wt = np.nansum(amp[idx], 0)
             v = tb_values(tb_fits(ctx, k, d=_tb_group(DSF[k], prof, idx), wt=wt / wt.sum(), q0=q0[k])['mix'])
             slc[k].append(dict(v, traces=len(idx), frac=len(idx) / len(ch)))
-    log(f"[{__import__('time').time() - t0:.0f} s] time slices done")
+    log('time slices done')
     return dict(nominal=nom, ref=ref, variants=out, slc=slc, nominal_pins={k: [g['pins'] for g in fits[k]['fg']] for k in keys})
 
 
@@ -907,29 +932,14 @@ def load_npz(path):
 
 
 def save_tails(path, tails):
-    """`end_of_spill_tails` result {AD config: {field: value}} → npz keyed 'period|field'."""
-    np.savez(path, **{f'{pn}|{n}': np.asarray(v) for pn, d in tails.items() for n, v in d.items()})
+    """`end_of_spill_tails` result {AD config: {field: value}} → npz keyed 'AD config|field' (e.g. '1.1|y')."""
+    np.savez(path, **{f'{cfg}|{n}': np.asarray(v) for cfg, d in tails.items() for n, v in d.items()})
 
 
 def load_tails(path):
     out = {}
     with np.load(path) as z:
         for key in z.files:
-            pn, n = key.split('|')
-            out.setdefault(pn, {})[n] = z[key][()]
+            cfg, n = key.split('|')
+            out.setdefault(cfg, {})[n] = z[key][()]
     return out
-
-
-def load_s2_inputs(path):
-    """Frozen inputs of `s2_tune` (`inputs/s2_tune_inputs.npz`): SBND AD-matched stack moments per segment (`stk`: n, var, m4, W (±2.5σ window),
-    evar, LmR), D_ν = MC ν reco − true time (`dnu`, median removed), AD-stat errors of the b variance of the 50 Ω segments (`ead`) → dict(stk, dnu, ead)."""
-    stk, ead = {}, {}
-    with np.load(path) as z:
-        dnu = z['dnu']
-        for name in z.files:
-            p = name.split('|')
-            if p[0] == 'stk':
-                stk.setdefault((int(p[1]), p[2]), {})[p[3]] = z[name][()]
-            elif p[0] == 'ead':
-                ead[p[1]] = float(z[name])
-    return dict(stk=stk, dnu=dnu, ead=ead)

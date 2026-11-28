@@ -131,7 +131,6 @@ SEGMENT_NUMBER = {r[1]: r[0] for r in SEGMENTS if r[0] is not None}
 STACK_SEGMENTS = tuple(sorted(SEGMENT_NUMBER, key=SEGMENT_NUMBER.get))
 UNSTABLE_SEGMENTS = tuple(r[1] for r in SEGMENTS if r[3] == 'Unstable')   # none in Run 2
 NO_SEGMENT_WINDOWS = {r[1]: r[2][0] for r in SEGMENTS if r[0] is None}
-NO_SEGMENT_LABEL = 'Own beam state, not segmented'
 
 def is_unsegmented(start, end):
     """True if a chunk [start, end] lies in an own beam state (`SEGMENTS` row with number None)."""
@@ -254,18 +253,6 @@ def plot_narrow_bunch(ax):
     """Purple band over each `NARROW_BUNCH` period."""
     for a, b in NARROW_BUNCH:
         ax.axvspan(a, b, color='tab:purple', alpha=0.3, lw=0)
-
-
-def plot_studies(ax, label=False):
-    """Orange band over each `STUDY_WINDOWS` entry; `label` adds one 'Accelerator Studies' legend entry."""
-    for k, (a, b) in enumerate(STUDY_WINDOWS):
-        ax.axvspan(a, b, color='tab:orange', alpha=0.3, lw=0, label='Accelerator Studies' if label and k == 0 else None)
-
-
-def plot_beam_faults(ax):
-    """Red dotted line at each `BEAM_FAULTS` time."""
-    for t in BEAM_FAULTS:
-        ax.axvline(t, linestyle=':', lw=1, color='tab:red')
 
 
 def plot_extended_downtime(ax):
