@@ -674,7 +674,8 @@ def s2_tune(mix, inp, tuned, scan=S2_SCAN):
     """One s² for the `tuned` segments (the `AD_B_S2_CONFIGS` AD configs: AD config 2.1 wide, normal_a, narrow) from the pre-smear true bucket b `mix` {key: dict(tt, ff)}:
     implied σ_det² per segment (b ⊗ D_ν ⊗ G vs the SBND windowed variance, `s2_inputs`, native bins); reference = error-weighted mean over the other
     (50 Ω, s² = 0) segments, w = 1 / (SBND evar² + AD-stat²) (`inp['ead']`, `s2_ad_weights`); s² = zero of the mean (implied − reference) of the tuned segments along `scan`
-    → dict(s2 (NaN: no sign change), per {seg: own zero}, ref, ref_err, chi2, ok)."""
+    → dict(s2 (NaN: no sign change), per {seg: own zero}, ref, ref_err, chi2, ok, too_wide (no zero and the mean already < 0 at s² = 0: b wider than
+    the SBND data allow without any s²))."""
     tuned = [k for k in mix if k in tuned]
     refk = [k for k in mix if k not in tuned]
     dd = lambda tt, ff: _s2_dnu(np.asarray(tt), np.asarray(ff), inp['dnu'])
@@ -689,7 +690,8 @@ def s2_tune(mix, inp, tuned, scan=S2_SCAN):
 
     s2 = zero(steps.mean(1))
     return dict(s2=s2, per={k[1]: zero(steps[:, j]) for j, k in enumerate(tuned)}, ref=float(ref), ref_err=float(1 / np.sqrt(sum(w.values()))),
-                chi2=float(sum(w[k] * (S[k] - ref) ** 2 for k in refk)), ok=bool(np.isfinite(s2)), tuned=[k[1] for k in tuned])
+                chi2=float(sum(w[k] * (S[k] - ref) ** 2 for k in refk)), ok=bool(np.isfinite(s2)), tuned=[k[1] for k in tuned],
+                too_wide=bool(not np.isfinite(s2) and scan[0] == 0 and steps.mean(1)[0] < 0))
 
 
 # ---------------- errors: extraction-choice variants, bootstrap, ripple ----------------
@@ -721,9 +723,10 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
       hardware: `hw_var` {name: [dict(bl, ec) × nominal]} (taps fixed); echo model: `echo_variants` {name: echoes} (taps refit + `ad_taps_cond`);
       scope: `TB_SCOPE_VAR` (taps refit + `ad_taps_cond`); alignment: mean-aligned mixture; H(2.1): τ_in `AD_H1M_TAU_VAR`, `AD_H1M_NECHO_VAR` echoes;
       H skew: H refit with the k3 nuisance; s2: the lowest / highest per-segment zero of the nominal tune (smear only);
+      a variant whose b is already wider than the SBND data allow at s² = 0 (`s2_tune` `too_wide`) is taken at s² = 0 (`s2_floor`); other failed retunes are left out;
       reflection (`traces` = `segment_traces`, `rmod` = `reflection_models`): `TB_RFL_VAR` on every AD config at once, histograms with positions refit, then H and taps refit (`tb_context`)
     - time: `n_slices` chunk slices per segment, s² = the tuned s² of the context (no retune); bootstrap and ripple: separate (`tb_bootstrap`, `tb_ripple_closure`)
-    → dict(nominal (tune), ref {key: values}, variants [dict(group, name, side, s2, s2_ok, vals {key: values}, pins {key: [pins per group]}, start {key: bool})], slc)"""
+    → dict(nominal (tune), ref {key: values}, variants [dict(group, name, side, s2, s2_ok, s2_floor, vals {key: values}, pins {key: [pins per group]}, start {key: bool})], slc)"""
     keys = ctx['keys']
     DSF, HEAD, RRF, H1MF = ctx['DSF'], ctx['HEAD'], ctx['RRF'], ctx['H1MF']
     q0 = {k: [g['q'] for g in fits[k]['fg']] for k in keys}
@@ -743,10 +746,13 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
     out = []
 
     def record(group, name, F, side=None, s2=None):
-        tn = tune(F) if s2 is None else dict(s2=s2, ok=True)
-        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], vals=values(F, tn['s2']),
+        tn = tune(F) if s2 is None else dict(s2=s2, ok=True, too_wide=False)
+        floor = tn['too_wide']
+        if floor:
+            tn = dict(tn, s2=0.0, ok=True)
+        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], s2_floor=floor, vals=values(F, tn['s2']),
                         pins={k: [g['pins'] for g in F[k]['fg']] for k in keys}, start={k: any(g.get('start_flag', False) for g in F[k]['fg']) for k in keys}))
-        log(f"{group}: {name}: s² {tn['s2']:.4f}" + ('' if tn['ok'] else ' (tune FAILED)')
+        log(f"{group}: {name}: s² {tn['s2']:.4f}" + (' (b wider than the SBND data at s² = 0: taken at s² = 0)' if floor else '' if tn['ok'] else ' (tune FAILED)')
             + ' | Δrms ' + ' '.join(f"{k[1]} {out[-1]['vals'][k]['rms'] - ref[k]['rms']:+.4f}" for k in keys))
 
     def refit(K=None, d=None, wt=None, ks=None, **kw):
@@ -856,12 +862,13 @@ def _tb_deltas(syst, k, p, group, side=None):
 
 def tb_uncertainty(nominal, syst, boot, ripple):
     """Error table per segment: stat = bootstrap std; per systematic group max |Δ| over its variants (Δ vs the nominal retuned by the same code; variants whose
-    s² tune failed are left out and listed in `s2_fail`); window per side (`_window_lo` = the `TB_WIN_SYST['lo']` variant, `_window_hi`), `_window` = the larger; ripple =
+    s² tune failed are left out and listed in `s2_fail`; variants taken at s² = 0 are listed in `s2_floor`); window per side (`_window_lo` = the `TB_WIN_SYST['lo']` variant, `_window_hi`), `_window` = the larger; ripple =
     `tb_ripple_closure` (rms, rms_left, rms_right only; other parameters NaN, not in the total); time = slice scatter beyond the slices' statistics
-    → {key: {p, p_stat, p_<group>, p_window_lo / hi, p_tot (window = larger), p_tot_lo / hi, time_flag, pins_flag, start_flag, s2_fail}}."""
+    → {key: {p, p_stat, p_<group>, p_window_lo / hi, p_tot (window = larger), p_tot_lo / hi, time_flag, pins_flag, start_flag, s2_fail, s2_floor}}."""
     out = {}
     grp = [g for g in TB_ERR_GROUPS if g not in TB_DIAG_GROUPS]
     fail = ';'.join(v['name'] for v in syst['variants'] if not v['s2_ok'])
+    floor = ';'.join(v['name'] for v in syst['variants'] if v.get('s2_floor'))
     nom_pins = {k: v for k, v in syst.get('nominal_pins', {}).items()}
     for k, v0 in nominal.items():
         r = {}
@@ -881,6 +888,7 @@ def tb_uncertainty(nominal, syst, boot, ripple):
         r['pins_flag'] = ';'.join(v['name'] for v in syst['variants'] if k in nom_pins and v['pins'][k] != nom_pins[k])
         r['start_flag'] = ';'.join(v['name'] for v in syst['variants'] if v['start'][k])
         r['s2_fail'] = fail
+        r['s2_floor'] = floor
         out[k] = r
     return out
 

@@ -61,7 +61,7 @@ Root README: raw-trace stores (`config.AD_STORE`), calibration CSVs (`config.CAL
 | `<value>_<group>` | error per source, in the tech note order: extraction choices `reflection`, `hardware`, `scope`, `echo model`, `taps`, `taps procedure`, `H(2.1)`, `H skew`, `window`, `weights`, `alignment`; then `s2`, `time`, `ripple` (RMS only) |
 | `<value>_window_lo`, `_window_hi` | window error per side; `_window` = the larger |
 | `<value>_tot` (`_tot_lo`, `_tot_hi`) | total error, all of the above in quadrature (window per side) |
-| `time_flag`, `pins_flag`, `start_flag`, `s2_fail` | time scatter > statistics; variants with a b condition at a different bound; variants whose two fit starts disagree; variants whose s² retune failed |
+| `time_flag`, `pins_flag`, `start_flag`, `s2_fail`, `s2_floor` | time scatter > statistics; variants with a b condition at a different bound; variants whose two fit starts disagree; variants whose s² retune failed (left out); variants whose b is wider than the SBND data allow already at s² = 0 (taken at s² = 0) |
 | `s2`, `rms_ad`, `rms_agg2`, `rms_head` | s² [ns²]; RMS before the s² smear; RMS of the agg2 fit; RMS of the head-group b |
 | `w_g<m>`, `<shape>_g<m>`, `chi2ndof_g<m>` | per group m = 0-3 (head, Groups 1-3): weight, b shape, forward-fit χ²/ndof |
 - `true_bucket_cov.npz`: `keys` (run|seg), `<value>` = cross-segment covariance, `<value>|rho|<group>` = correlation per error group
