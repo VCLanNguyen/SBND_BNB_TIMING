@@ -24,9 +24,9 @@ Each folder has its own README: layout, outputs, how to change the method.
 
 | File | What | `config.py` | md5 |
 |---|---|---|---|
-| `run1_timing_calib_ntuple.root` | Run 1 data ntuple (`TimingCalibAna` module v2, tree `timingcalib/timingCalibTree`, 1.7 GB) | `NTUPLE[1]` | `ee97140b68395c09360ca5ece60dff20` |
+| `run1_timing_calib_ntuple.root` | Run 1 data ntuple (`TimingCalibAna` module, tree `timingcalib/timingCalibTree`, 1.7 GB) | `NTUPLE[1]` | `ee97140b68395c09360ca5ece60dff20` |
 | `run2_timing_calib_ntuple.root` | Run 2 data ntuple (1.3 GB) | `NTUPLE[2]` | `85b9ce86b14592f0d08889a36c015225` |
-| `mc_v2_tempvisfix.root` | MC ntuple (module v2 on the Gen2 central-value MC, temporary visible-light fix, 2026-10-22) | `MC_TREE` | `2056c837d1d5ff94b9727a909995e0ba` |
+| `mc_v2_tempvisfix.root` | MC ntuple (`TimingCalibAna` module on the Gen2 central-value MC) | `MC_TREE` | `2056c837d1d5ff94b9727a909995e0ba` |
 | `run1_rwm_traces.tar` | Run 1 raw RWM trace store (122 files, 17 MB); `tar -xf` → `run1_rwm_traces/` | `AD_STORE[1]` | `2d9e7ea3e666b0c9f032e629f15a4005` |
 | `run2_rwm_traces.tar` | Run 2 raw RWM trace store (532 files, 88 MB); `tar -xf` → `run2_rwm_traces/` | `AD_STORE[2]` | `89a42ff9b8e71f43f2d966c4cd594a8a` |
 

@@ -11,9 +11,9 @@ import os
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 # ===== Set these paths =====
-NTUPLE = {1: '/path/to/run1_timing_calib_ntuple.root',     # data ntuples (TimingCalibAna, module v2)
+NTUPLE = {1: '/path/to/run1_timing_calib_ntuple.root',     # data ntuples (TimingCalibAna module)
           2: '/path/to/run2_timing_calib_ntuple.root'}
-MC_TREE = '/path/to/mc_v2_tempvisfix.root'                 # MC ntuple (TimingCalibAna, module v2)
+MC_TREE = '/path/to/mc_v2_tempvisfix.root'                 # MC ntuple (TimingCalibAna module)
 AD_STORE = {1: '/path/to/run1_rwm_traces',                 # raw RWM trace stores: folders of run_<DAQ run>.npz (untarred)
             2: '/path/to/run2_rwm_traces'}
 OUT_DIR = f'{ROOT}/output'                                 # every notebook writes here: OUT_DIR/{calibration,true_bucket,data_mc}
