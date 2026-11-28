@@ -69,6 +69,9 @@ def calib_repo():
     return stacking, calib_fit_helpers, {1: event_timestamps_run1, 2: event_timestamps_run2}
 
 
+_CALIB = {}
+
+
 def calibration(run):
     """Fitted rows of the run's calibration CSV (`calibration/lib` `load_calibration`; row = `calib_chunk`), read once per path."""
     if (run, CALIB_CSV[run]) not in _CALIB:
