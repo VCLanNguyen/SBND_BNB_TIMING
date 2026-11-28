@@ -53,13 +53,42 @@ for nb in calibration/calibration calibration/segmentation calibration/overview 
 done
 ```
 
-RUN_TABLE
+Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~71 min in total:
+
+| Notebook | Time | Peak RAM | Writes (under `OUT_DIR`) |
+|---|---|---|---|
+| `calibration/calibration` | 2.5 min | 2.2 GB | `calibration/run{1,2}/sbnd_fine_calibration.csv` + entry caches |
+| `calibration/segmentation` | 13 s | 1.2 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex` |
+| `calibration/overview` | 8 s | 0.3 GB | `calibration/figures/calib_results_overview.png` |
+| `calibration/apply_calibration` | 13 s | 1.5 GB | nothing (demonstration) |
+| `true_bucket/trace_fits` | 3.6 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
+| `true_bucket/true_bucket` | 10 min | 2.1 GB | `true_bucket/true_bucket_density.npz` + caches |
+| `true_bucket/errors` | 42 min | 0.8 GB | `true_bucket/true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz` (progress: `errors_progress.log`) |
+| `true_bucket/results` | 4 s | 0.2 GB | `true_bucket/figures/ad_results.png`, `true_bucket/tables/*.tex` |
+| `true_bucket/figures` | 1.8 min | 2.3 GB | `true_bucket/figures/ad_*.png` |
+| `true_bucket/sbnd_vs_ad` | 14 s | 0.3 GB | `true_bucket/figures/results_sbnd_vs_ad_*.png`, `true_bucket/tables/table_results_sbnd_vs_ad.tex` |
+| `data_mc/prepare_data_mc` | 2.7 min | 5.4 GB | `data_mc/run{1,2}/data_entries.pkl`, `data_mc/figures/results_mc_build_*.png`, `results_data_mc_run{1,2}.png` |
+| `data_mc/bias_correction` | 7.3 min | 5.8 GB | `data_mc/bias_correction/*`, `data_mc/figures/slice_corr_*.png`, `results_data_mc_corr_run{1,2}.png` |
 
 - `true_bucket/fetch_traces.ipynb` (optional, not in the loop): rebuilds the raw-trace store from IFBeam (Fermilab network), writing only missing keys
 
 ## Tech note figures and tables
 
-TN_MAP
+Outputs under `OUT_DIR` (default `output/`); the executed notebooks go to `output/executed/` with the README loop.
+
+| Tech note | Notebook | Output |
+|---|---|---|
+| Sec. 6 "Calibration Results": Fig. calib_results_overview | `calibration/overview` | `calibration/figures/calib_results_overview.png` |
+| Sec. 6 "Segmentation by Bunch Width": Figs. calib_results_run{1,2}, Tabs. segments, no_segment | `calibration/segmentation` | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/tables_segments.tex` |
+| App. "Run 1 and Run 2 Time Chunks" | `calibration/segmentation` | `calibration/tables/appendix_chunks.tex` |
+| Sec. 7 "Extraction Steps" figures, App. "True Bucket Extraction per Segment" figures | `true_bucket/figures` | `true_bucket/figures/ad_step*.png`, `ad_app_*.png` |
+| Sec. 7 "Extraction Results": Fig. ad_results, Tab. ad_results | `true_bucket/results` | `true_bucket/figures/ad_results.png`, `true_bucket/tables/table_ad_results.tex` |
+| App. "True Bucket Extraction per Segment": Tab. ad_errors_rms | `true_bucket/results` | `true_bucket/tables/tables_ad_errors.tex` |
+| Sec. 7 "SBND Data and Raw RWM Traces Comparison": Figs. results_sbnd_vs_ad_*, Tab. results_sbnd_vs_ad | `true_bucket/sbnd_vs_ad` | `true_bucket/figures/results_sbnd_vs_ad_*.png`, `true_bucket/tables/table_results_sbnd_vs_ad.tex` |
+| Sec. 8 "How to Prepare Data and MC": step figures | `data_mc/prepare_data_mc` | `data_mc/figures/results_mc_build_*.png` |
+| Sec. 8 "Comparison as Shipped in Production" | `data_mc/prepare_data_mc` | `data_mc/figures/results_data_mc_run{1,2}.png` |
+| Sec. 8 "Data/MC Bias Correction", Apps. "Bias Correction Variables / Blocks" | `data_mc/bias_correction` | `data_mc/figures/slice_corr_*.png` |
+| Sec. 8 "Comparison with Data/MC Bias Correction" | `data_mc/bias_correction` | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
 
 How-to figures and tables of the method sections (not results) are made by tech note scripts, not by this repo: Sec. 6 calibration steps (`chunkfit_step*`), Tab. chunk_stats, App. "Timeline", Sec. 7 inputs (`ad_full_trace`, `ad_scope_settings`, Tabs. scope settings, trace periods, R_AD parts).
 
