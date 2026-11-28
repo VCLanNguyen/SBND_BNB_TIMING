@@ -1,14 +1,18 @@
 """Applying the Data/MC bias correction (tech note Sec. "Data/MC Bias Correction") to any SBND or MC slices; shared by the s² tune (`true_bucket/`)
-and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/lib/bias_correction.py`.
+and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/lib/bias_correction_fit.py`.
 
 - Variables: `values` (ntuple columns `RAW` → the correction variables, log₁₀ where `LOG`)
-- `read`: the correction CSVs (`samples.OUT/bias_correction`); `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
+- `folder`: `samples.OUT/bias_correction`; `read`: the correction CSVs, checked against `input_stamp` (the inputs they were fitted on); `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
 - `data_rows`: the data slices of one segment (preselected, 81 core buckets)
 """
+import json
+import os
+
 import numpy as np
 import pandas as pd
 
 from common import samples
+from common.io import md5
 from common.samples import c1_fit, c2_fold, data_core, preselection, segment_number
 
 RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_x', 'y': 'nu_vtx_y', 'z': 'nu_vtx_z',
@@ -25,6 +29,20 @@ VARS = ('ax', 'pp', 'ph', 'flash_wy', 'flash_wz', 'y', 'flash_y', 'z', 'flash_z'
 PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC distribution only (tech note App. "Variables")
 
 LOG = {'pp', 'pe', 'q', 'pe_q'}             # used as log₁₀
+
+STAMP = 'inputs.json'                       # in `folder()`: the inputs of the fitted correction (`input_stamp`), written with the CSVs
+
+
+def folder():
+    """Output folder of the correction CSVs (`samples.OUT/bias_correction`)."""
+    return f'{samples.OUT}/bias_correction'
+
+
+def input_stamp():
+    """Inputs of the correction (as the data entry cache): calibration CSV md5, ntuple path + mtime per run, MC ntuple path + mtime."""
+    return dict(csv_md5=[md5(samples.CALIB_CSV[r]) for r in (1, 2)], ntuple=[samples.NTUPLE[r] for r in (1, 2)],
+                ntuple_mtime=[os.path.getmtime(samples.NTUPLE[r]) for r in (1, 2)], mc_tree=samples.MC_TREE,
+                mc_mtime=os.path.getmtime(samples.MC_TREE))
 
 
 def values(df, plot=False):
@@ -85,8 +103,11 @@ def shift(tab, off, V, grp, seg):
 
 
 def read(name):
-    """(cells, offsets) written by `write`."""
-    d = f'{samples.OUT}/bias_correction'
+    """(cells, offsets) written by `write`; raises if they were fitted on other inputs than the current `samples.set_paths` ones."""
+    d = folder()
+    with open(f'{d}/{STAMP}') as fh:
+        if json.load(fh) != json.loads(json.dumps(input_stamp())):
+            raise RuntimeError(f'{d}: bias correction fitted on other inputs (calibration CSV or ntuples changed) -- rerun data_mc/bias_correction.ipynb')
     return pd.read_csv(f'{d}/{name}_blocks.csv', keep_default_na=False), pd.read_csv(f'{d}/{name}_offsets.csv', keep_default_na=False)
 
 

@@ -460,7 +460,7 @@ def bunch_side_rms(p):
 
 
 def ad_window(d, n=AD_CORE_N):
-    """AD fit window (−n · σ_AD, n · σ_AD) [ns] around the bucket centre; σ_AD = segment median AD trace σ (`ad_sigma`, `segments.segment_inputs`)."""
+    """AD fit window (−n · σ_AD, n · σ_AD) [ns] around the bucket centre; σ_AD = segment median AD trace σ (`ad_sigma`, `extraction_inputs.segment_inputs`)."""
     w = n * np.median(d['ad_sigma'])
     return (-w, w)
 

@@ -1,16 +1,17 @@
 """Tech note Sec. "Data/MC Bias Correction": one time shift per slice, fitted on data and on MC separately, removes the dependence of the slice
 time on the reconstructed position, light and charge variables.
 
-- Variables (`values`), applying a fitted correction (`read`, `shift`, `corrector`), segment slices (`data_rows`): `common/bias_shift.py` (shared with
+- Variables (`values`), applying a fitted correction (`read`, `shift`, `corrector`), segment slices (`data_rows`): `common/bias_correction.py` (shared with
   the s² tune of `true_bucket/`)
 - Samples: `data_sample` (data after Step C2, every segment of `comparison.SEGS` together), `mc_sample` (truth-matched MC reco time relative to
   its generator bucket)
 - x0 of a set of slices: `x0_cells` (mean within ± `win`, iterated); x0 bias per equal-count bin of a variable: `x0_bias`
 - Correction: `fit` = the blocks of `STRUCTURE` fitted together + one offset per segment × flash TPC (data) or per flash TPC (MC); `shift`
-  evaluates the fitted correction on any slices; `write` / `read` = CSVs in `OUT/bias_correction`
+  evaluates the fitted correction on any slices; `write` / `read` = CSVs + input stamp in `common.bias_correction.folder()`
 - Comparison with the correction (tech note Sec. "Comparison with Data/MC Bias Correction"): `corrected` = Step C2 output of one segment with the
   shift subtracted, then Steps C1 and C2 again
 """
+import json
 import os
 
 import numpy as np
@@ -21,7 +22,7 @@ import scipy.sparse as sps
 import inputs
 from comparison import SEGS
 from steps import CORE_N, MC_P, c1_fit, c2_fold, mc_peak, T_reco
-from common.bias_shift import RAW, RAW_PLOT, VARS, PLOT_VARS, LOG, values, cells_eval, shift, read, corrector, data_rows  # noqa: F401
+from common.bias_correction import STAMP, folder, input_stamp, RAW, RAW_PLOT, VARS, PLOT_VARS, LOG, values, cells_eval, shift, read, corrector, data_rows  # noqa: F401
 
 STRUCTURE = (('ax', None, False), ('pp', None, True), ('ph', None, True), ('cwx', None, True), ('pe', None, True), ('flash_wy', None, True),
              ('q', 'pe_q', True), ('flash_wz', None, True), ('acx', None, True), ('flash_y', 'y', True), ('flash_z', 'z', True),
@@ -287,9 +288,11 @@ def spec_of(tb):
 
 
 def write(s, name):
-    """Cells and offsets of a fitted sample → `OUT/bias_correction/<name>_blocks.csv`, `<name>_offsets.csv` → paths."""
-    d = f'{inputs.OUT}/bias_correction'
+    """Cells and offsets of a fitted sample → `folder()/<name>_blocks.csv`, `<name>_offsets.csv` (+ the input stamp `STAMP`) → paths."""
+    d = folder()
     os.makedirs(d, exist_ok=True)
+    with open(f'{d}/{STAMP}', 'w') as fh:
+        json.dump(input_stamp(), fh)
     p = (f'{d}/{name}_blocks.csv', f'{d}/{name}_offsets.csv')
     s['tab'].to_csv(p[0], index=False)
     s['off'].to_csv(p[1], index=False)

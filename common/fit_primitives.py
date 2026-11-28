@@ -1,9 +1,10 @@
 """Fit primitives shared by the SBND calibration (`calibration/lib/calib_fit_helpers.py`) and the RWM trace fit (`true_bucket/lib/ad_trace.py`).
 
 - Line and Gaussian models, bucket finding on a histogram or trace (`find_dynamic_buckets`), windowed Gaussian and asymmetric Gaussian fits
-- Period line terms (`line_terms`) and the bucket-0 unwrap (`unwrap_bucket0`)
+- Period line terms (`line_terms`), the bucket-0 unwrap (`unwrap_bucket0`) and the fixed bucket frame over time chunks / traces (`add_window_offset`)
 """
 import numpy as np
+import pandas as pd
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
@@ -185,3 +186,20 @@ def unwrap_bucket0(bucket0, period):
         off[i] = int(np.rint((fp[i] - un[i - 1]) / P[i]))
         un[i] = fp[i] - off[i] * P[i]
     return un, off
+
+
+def add_window_offset(df, time_col='start', good=None):
+    """`window_offset` + `intercept` / `intercept_err` columns, frame fixed over the rows (`unwrap_bucket0` of `line0`, `time_col` order).
+    - `window_offset`: fixed-frame bucket number of fit index 0; bucket number = fit index (or edge index) + `window_offset`; same number = same bucket in every row
+    - `intercept`: period line at bucket 0 of the fixed frame = `line0` − `window_offset` · period; error from the line covariance
+      (= spill position from all 81 buckets: no one-period window jumps, not pulled by a half-filled first bucket)
+    - `good`: rows to unwrap over (default all); others get NA
+    """
+    m = np.ones(len(df), dtype=bool) if good is None else np.asarray(good, dtype=bool)
+    d = df[m].sort_values(time_col)
+    _, off = unwrap_bucket0(d['line0'], d['period'])
+    df['window_offset'] = pd.Series(off, index=d.index).reindex(df.index).astype('Int64')
+    o = df['window_offset'].astype(float)
+    df['intercept'] = df['line0'] - o * df['period']
+    df['intercept_err'] = np.sqrt(df['line0_err'] ** 2 + o ** 2 * df['period_err'] ** 2 - 2 * o * df['line_cov'])
+    return df

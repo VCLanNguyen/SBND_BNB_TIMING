@@ -1,8 +1,11 @@
-"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere) and the md5 of a file."""
+"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, and the TimingCalibAna ntuple constants."""
 import hashlib
 
 import numpy as np
 import pandas as pd
+
+TREE = 'timingcalib/timingCalibTree'            # TimingCalibAna ntuple tree
+RWM_MAX_UINT64 = np.iinfo(np.uint64).max       # invalid RWM timestamp default on sbnobj develop (gen2: 0)
 
 
 def md5(path):

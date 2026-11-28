@@ -22,10 +22,13 @@ FIGURES = f'{OUT}/figures'
 
 def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out=None, true_bucket_variants=None):
     """Input paths (any readable path, local or Fermilab; never written to) and output folder (default `<section>/output`; creates
-    `out/run1`, `out/run2`, `out/figures`); data and MC paths go to `common.samples`; `true_bucket` None: data and MC only."""
+    `out/run1`, `out/run2`, `out/figures`); data and MC paths go to `common.samples`; `true_bucket` None: data and MC only (`true_bucket_variants`
+    not used); with `true_bucket`, `true_bucket_variants` is required."""
     global TRUE_BUCKET, TRUE_BUCKET_VARIANTS, OUT, FIGURES
     OUT = os.path.abspath(out) if out else OUT
     samples.set_paths(ntuple, calib_csv, mc_tree, OUT)
+    if true_bucket and not true_bucket_variants:
+        raise ValueError('true_bucket_variants is required with true_bucket -- set TRUE_BUCKET_VARIANTS in config.py')
     TRUE_BUCKET = samples._need(true_bucket, 'true bucket density') if true_bucket else None
     TRUE_BUCKET_VARIANTS = samples._need(true_bucket_variants, 'true bucket variants') if true_bucket else None
     FIGURES = f'{OUT}/figures'

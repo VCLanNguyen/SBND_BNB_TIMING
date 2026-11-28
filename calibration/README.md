@@ -8,10 +8,10 @@ Method and results: SBND timing tech note (SBN-doc-XXXXX, TODO), Sec. "RWM Calib
 
 ```
 calibration/
-  calibration.ipynb         ntuple → calibration CSV (one per run)
-  overview.ipynb            σ, σR − σL, period, intercept per time chunk vs time (tech note Fig. calib_results_overview)
-  segmentation.ipynb        per-segment σ / σR − σL and stacked bunch (tech note Figs. calib_results_segments_run{1,2}, Tabs. segments / no_segment, App. "Time Chunks")
-  apply_calibration.ipynb   how to apply the calibration CSV to an uncalibrated ntuple, step by step
+  calibration.ipynb           ntuple → calibration CSV (one per run)
+  overview.ipynb              σ, σR − σL, period, intercept per time chunk vs time (tech note Fig. calib_results_overview)
+  segmentation.ipynb          per-segment σ / σR − σL and stacked bunch (tech note Figs. calib_results_segments_run{1,2}, Tabs. segments / no_segment, App. "Time Chunks")
+  apply_calibration.ipynb     how to apply the calibration CSV to an uncalibrated ntuple, step by step
   lib/
     calib_fit_helpers.py      ntuple loader, chunking, bucket finding, period / σ / skewness fits, CSV columns
     run_table.py              run table, run groups and splits
@@ -21,8 +21,8 @@ calibration/
     stacking.py               figures: CSV loader, entry → bucket assignment, stacked-bunch fit
     plot_helpers.py           figures: segment colours (+ black for unstable), per-chunk series, σ time series by segment (also used by data_mc)
     overview.py               figures: calibration outputs vs time, beam-condition markers (also used by true_bucket/sbnd_vs_ad)
-    tables.py                 tech note tables: segments, time chunks (LaTeX)
-    paths.py                  input / output paths (`set_paths`), CSV writer (`common/io.py`)
+    calibration_tables.py     tech note tables: segments, time chunks (LaTeX)
+    calibration_paths.py      input / output paths (`set_paths`), CSV writer (`common/io.py`)
 ```
 
 ## Inputs, setup, run

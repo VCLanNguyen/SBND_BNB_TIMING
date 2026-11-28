@@ -5,6 +5,8 @@
 - The segment time boundaries, stability and descriptions live in the calibration registry (`calibration/lib/event_timestamps_run{1,2}.py`)
 - `chunk_mask`: the one rule for what belongs to a time chunk (SBND entries, RWM traces)
 """
+import ast
+
 import numpy as np
 
 SEGMENTS = [(1, 'before_a'), (1, 'before_c'), (1, 'during'), (1, 'after'), (2, 'wide'), (2, 'normal_a'), (2, 'normal_b'), (2, 'narrow')]
@@ -21,7 +23,10 @@ def seg_title(run, seg):
 
 
 def chunk_mask(df, runs, start, end):
-    """Rows of `df` (columns `run`, `ts`) in one time chunk: run in `runs`, start ≤ ts ≤ end (both ends inclusive: a chunk's start / end are its own first / last entry)."""
+    """Rows of `df` (columns `run`, `ts`) in one time chunk: run in `runs` (run numbers, or their list as written in the calibration CSV), start ≤ ts ≤ end
+    (both ends inclusive: a chunk's start / end are its own first / last entry)."""
+    if isinstance(runs, str):
+        runs = ast.literal_eval(runs)
     return df['run'].isin(np.atleast_1d(runs)).values & (df['ts'] >= start).values & (df['ts'] <= end).values
 
 

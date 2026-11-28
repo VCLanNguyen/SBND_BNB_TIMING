@@ -18,29 +18,12 @@ import warnings
 from scipy.optimize import curve_fit
 
 from common.fit_primitives import (linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
-                                     line_terms, unwrap_bucket0)
+                                     line_terms, add_window_offset)
 
 
 # edge buckets: partly filled buckets just outside the 81-window (Bucket Filling study)
 EDGE_MAX_BUCKETS = 2        # per side
 EDGE_MIN_OCCUPANCY = 0.1    # AD only: peak / median core amplitude (AD empty / partial dip)
-
-
-def add_window_offset(df, time_col='start', good=None):
-    """`window_offset` + `intercept` / `intercept_err` columns, frame fixed over the rows (`unwrap_bucket0` of `line0`, `time_col` order).
-    - `window_offset`: fixed-frame bucket number of fit index 0; fixed-frame bucket number = fit index (or edge index) + `window_offset`; same number = same bucket in every row
-    - `intercept`: period line at bucket 0 of the fixed frame = `line0` − `window_offset` · period; error from the line covariance
-      (= spill position from all 81 buckets: no one-period window jumps, not pulled by a half-filled first bucket)
-    - `good`: rows to unwrap over (default all); others get NA
-    """
-    m = np.ones(len(df), dtype=bool) if good is None else np.asarray(good, dtype=bool)
-    d = df[m].sort_values(time_col)
-    _, off = unwrap_bucket0(d['line0'], d['period'])
-    df['window_offset'] = pd.Series(off, index=d.index).reindex(df.index).astype('Int64')
-    o = df['window_offset'].astype(float)
-    df['intercept'] = df['line0'] - o * df['period']
-    df['intercept_err'] = np.sqrt(df['line0_err'] ** 2 + o ** 2 * df['period_err'] ** 2 - 2 * o * df['line_cov'])
-    return df
 
 
 IFBEAM_URL = 'https://dbweb2.fnal.gov:8443/ifbeam/data/data'
@@ -65,12 +48,10 @@ def _utc(ns):
 
 
 def _ifbeam_get(s, params, retries):
-    # IFBeam query with retries; TLS certificate not verified (`verify=False`), its warning silenced inside this call only
+    # IFBeam query with retries; TLS certificate not verified (`verify=False`), its warning silenced around the fetch (`fetch_entries`)
     for attempt in range(retries + 1):
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter('ignore', urllib3.exceptions.InsecureRequestWarning)
-                r = s.get(f'{IFBEAM_URL}?{params}', timeout=60, verify=False)
+            r = s.get(f'{IFBEAM_URL}?{params}', timeout=60, verify=False)
             r.raise_for_status()
             return r
         except requests.RequestException:
@@ -141,7 +122,10 @@ def store_path(store_dir, run):
 def read_store(store_dir, runs):
     """Stored entries of `runs` (one npz per DAQ run): run, event (−1 = time-sampled), ts_ns (query time),
     status (1 record / 0 no record), clock_ms, dt_ms, samples (zeros if no record), trailer."""
-    parts = [dict(np.load(store_path(store_dir, r))) for r in np.unique(runs) if os.path.exists(store_path(store_dir, r))]
+    def load(p):
+        with np.load(p) as z:
+            return dict(z)
+    parts = [load(store_path(store_dir, r)) for r in np.unique(runs) if os.path.exists(store_path(store_dir, r))]
     return _concat([_empty_entries()] + parts)
 
 
@@ -166,8 +150,10 @@ def fetch_entries(sel, fetch=fetch_trace, n_threads=8):
         except requests.RequestException:
             return 'error'
 
-    with requests.Session() as sess, ThreadPoolExecutor(n_threads) as pool:
-        res = list(pool.map(lambda t: one(t, sess), sel['ts_ns'].values))
+    with warnings.catch_warnings():               # on the main thread: `catch_warnings` is not thread-safe
+        warnings.simplefilter('ignore', urllib3.exceptions.InsecureRequestWarning)
+        with requests.Session() as sess, ThreadPoolExecutor(n_threads) as pool:
+            res = list(pool.map(lambda t: one(t, sess), sel['ts_ns'].values))
     ok = [i for i, r in enumerate(res) if not isinstance(r, str)]
     if len(ok) < len(res):
         print(f'WARNING: {len(res) - len(ok)}/{len(res)} IFBEAM queries failed (not stored, retried on the next call)')

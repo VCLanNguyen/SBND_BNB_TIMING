@@ -9,19 +9,14 @@ calibration applied, preselection, MC slices, Steps C1 and C2 (tech note Sec. "H
 """
 import json
 import os
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import uproot
 from scipy.optimize import curve_fit
 
-from common.io import md5
-
-CALIB_LIB = str(Path(__file__).resolve().parents[1] / 'calibration' / 'lib')   # Sec. 6 lib: applies the calibration
-
-TREE = 'timingcalib/timingCalibTree'
+from common import section_libs
+from common.io import RWM_MAX_UINT64, TREE, md5
 
 KEY = ['run', 'subrun', 'event', 'slice_id']               # entry key (as calibration/lib `SLICE_KEY`)
 
@@ -31,8 +26,6 @@ CORR_COLS = ['particle_prop_time_ns', 'photon_prop_time_ns', 'bfm_flash_pes', 'b
              'bfm_flash_width_z', 'bfm_charge_total', 'bfm_charge_center_x', 'bfm_charge_width_x', 'flash_tpc']   # bias correction variables (`bias_correction.RAW`)
 
 PLOT_COLS = ['bfm_charge_center_y', 'bfm_charge_center_z', 'bfm_charge_width_y', 'bfm_charge_width_z', 'bfm_chi2']   # distributions only, not in the correction (`bias_correction.RAW_PLOT`; + `bfm_score` of `PRESEL_COLS`)
-
-RWM_MAX_UINT64 = np.iinfo(np.uint64).max
 
 NTUPLE = {1: None, 2: None}     # data ntuple per run
 
@@ -49,7 +42,8 @@ def _need(p, what):
 
 
 def calib_repo():
-    """Sec. 6 calibration modules (`calibration/lib`): (stacking, calib_fit_helpers, {run: registry})."""
+    """Sec. 6 calibration modules (`calibration/lib`, put on `sys.path` by `common.section_libs`): (stacking, calib_fit_helpers, {run: registry})."""
+    section_libs.add('calibration')
     import calib_fit_helpers
     import event_timestamps_run1
     import event_timestamps_run2
@@ -136,8 +130,7 @@ def mc_slices():
 
 
 def set_paths(ntuple, calib_csv, mc_tree, out):
-    """Input paths (any readable path, local or Fermilab; never written to), `out` = data entry cache folder (creates `out/run1`, `out/run2`);
-    adds `calibration/lib` (Sec. 6) to `sys.path`."""
+    """Input paths (any readable path, local or Fermilab; never written to), `out` = data entry cache folder (creates `out/run1`, `out/run2`)."""
     global MC_TREE, OUT
     for run in (1, 2):
         NTUPLE[run] = _need(ntuple[run], f'Run {run} ntuple')
@@ -146,8 +139,6 @@ def set_paths(ntuple, calib_csv, mc_tree, out):
     OUT = os.path.abspath(out)
     for d in (f'{OUT}/run1', f'{OUT}/run2'):
         os.makedirs(d, exist_ok=True)
-    if CALIB_LIB not in sys.path:
-        sys.path.append(CALIB_LIB)
 
 
 PRESELECTION = dict(nu_score=0.5, bfm_score=0.02)          # > value

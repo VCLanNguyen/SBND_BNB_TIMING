@@ -11,7 +11,7 @@ from matplotlib.lines import Line2D
 import ad_trace as at
 from ad_response import (SEG_NAMES, AD_TERMINATION, BIN_NS, N_BUCKETS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response,
                          bunch_shape, bunch_rms)
-from true_bucket import TB_END_X, round_trip_fir, group_mask
+from extraction import TB_END_X, round_trip_fir, group_mask
 from common.segments import SEG_COLORS
 from common.style import FULL, DPI
 

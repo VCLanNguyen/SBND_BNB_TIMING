@@ -1,9 +1,9 @@
 """SBND and MC inputs of the s² tune (Step 6 item 2), from the samples of the Data/MC comparison with the bias correction (`common/samples.py`,
-`common/bias_shift.py`): preselection, then the data bias correction of `data_mc/bias_correction.ipynb` (run before `errors.ipynb`; the correction
+`common/bias_correction.py`): preselection, then the data bias correction of `data_mc/bias_correction.ipynb` (run before `errors.ipynb`; the correction
 needs no true bucket).
 
 - SBND, per segment: the preselected entries of the 81 core buckets (`samples.data_core`, `samples.preselection`) in the time chunks with AD traces
-  (`segments.select_chunks`), after Step C2, bias-corrected (`bias_shift.corrector`: slices with both propagation times, shift subtracted,
+  (`extraction_inputs.select_chunks`), after Step C2, bias-corrected (`common.bias_correction.corrector`: slices with both propagation times, shift subtracted,
   Steps C1 and C2 again); histogram on the extraction grid, moments within ±`samples.CORE_N` σ of the Step C1 fit
 - MC: D_ν = true ν time at the front face − true proton time (`mc_time_offset_ns`) of the preselected truth-matched slices with both propagation times
   (`samples.mc_preselected`; the same slices as the corrected data), median removed; truth only, so the MC bias correction does not enter
@@ -11,13 +11,13 @@ needs no true bucket).
 import numpy as np
 
 from common import samples
-from common.bias_shift import corrector, read, values
+from common.bias_correction import corrector, read, values
 from common.samples import c1_fit, c2_fold, data_core, mc_preselected, preselection, CORE_N
-from true_bucket import s2_moments
+from extraction import s2_moments
 
 
 def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out):
-    """`data` (`segments.segment_inputs`: grid per segment), `chunks` (`segments.select_chunks`: AD-matched time chunks), input paths, `out` = the
+    """`data` (`extraction_inputs.segment_inputs`: grid per segment), `chunks` (`extraction_inputs.select_chunks`: AD-matched time chunks), input paths, `out` = the
     `data_mc` output folder (data entry cache and bias correction CSVs, shared with `data_mc/`) → dict(stk {key: dict(var, LmR, m4, n, W (window half-width),
     evar (error of var))}, dnu)."""
     samples.set_paths(ntuple, calib_csv, mc_tree, out)

@@ -13,17 +13,16 @@ import pandas as pd
 from scipy.optimize import curve_fit
 from scipy.stats import poisson
 
-import paths
+import calibration_paths as paths
+from common.io import RWM_MAX_UINT64, TREE
 from common.segments import chunk_mask
 from common.fit_primitives import (linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian, line_terms,
-                                     unwrap_bucket0)
+                                     add_window_offset)
 
 # fit config
 SIGMA_FIT_WINDOW = 3          # chunk σ and skewness: core window ±3σ, as the RWM trace fits (`ad_trace.WINDOW_SIGMA`), compared chunk by chunk
 PERIOD_WEIGHTED = True
 POISSON_WEIGHT = True
-
-RWM_MAX_UINT64 = np.iinfo(np.uint64).max   # invalid-timestamp default on sbnobj develop (gen2: 0)
 
 # edge buckets: partly filled buckets just outside the 81-bucket window
 EDGE_MAX_BUCKETS = 2        # per side
@@ -72,7 +71,7 @@ def load_raw_df(path, columns=RAW_COLUMNS, step_size='200 MB'):
     - De-duplicates on (run, subrun, event, slice_id), first row kept
     - Adds `bunch_corrected` (front-face corrected) and `ts` (from `tdc_rwm_ns`)
     """
-    tree = uproot.open(path)['timingcalib/timingCalibTree']
+    tree = uproot.open(path)[TREE]
     has_status = 'corr_flash_status' in tree.keys()
     extra = ['corr_flash_status'] if has_status else []
     read = list(dict.fromkeys(list(columns) + extra))
@@ -152,8 +151,10 @@ def fit_peaks(hist, centers, buckets, window=8, window_sigma=3, poisson_weight=F
     """
     bucket_x, bucket_y, popts, pcovs, chi2ndofs = [], [], [], [], []
     for i, p in enumerate(buckets):
-        x = centers[max(0, p-window):p+window+1]
-        y = hist[max(0, p-window):p+window+1]
+        if p < window or p + window >= len(hist):
+            raise ValueError(f'bucket bin {p}: ±{window}-bin fit window outside the histogram ({len(hist)} bins)')
+        x = centers[p - window:p + window + 1]
+        y = hist[p - window:p + window + 1]
         x0 = x[np.argmax(y)] if x0_start is None else x0_start[i]
         if fixed_H is None:
             guess = [0, max(y), x0, 2]
@@ -308,11 +309,10 @@ def _stacked_residual_histogram(data, positions, window_sigma=3, nbins=39, min_g
     data_arr = np.asarray(data)
     idx = np.clip(np.searchsorted(xp, data_arr), 1, len(xp) - 1)
     left, right = xp[idx - 1], xp[idx]
+    nearest = np.where(np.abs(data_arr - left) <= np.abs(data_arr - right), left, right)   # ties to the earlier bucket
     if spill_period is None:
-        nearest = np.where(np.abs(data_arr - left) <= np.abs(data_arr - right), left, right)   # ties to the earlier bucket
         in_range = (data_arr >= xp[0]) & (data_arr <= xp[-1])
     else:
-        nearest = np.where(np.abs(data_arr - left) <= np.abs(data_arr - right), left, right)
         in_range = (data_arr >= xp[0] - spill_period / 2) & (data_arr < xp[-1] + spill_period / 2)
     resid_all = data_arr - nearest
     resid = resid_all[in_range]
@@ -559,18 +559,3 @@ def find_spotty_beam_gaps(raw_df, min_gap_minutes=10):
 # --- fixed bucket frame across chunks: window offset + intercept ---
 
 
-def add_window_offset(df, time_col='start', good=None):
-    """`window_offset` + `intercept` / `intercept_err` columns, frame fixed over the rows (`unwrap_bucket0` of `line0`, `time_col` order).
-    - `window_offset`: fixed-frame bucket number of fit index 0; bucket number = fit index (or edge index) + `window_offset`; same number = same bucket in every row
-    - `intercept`: period line at bucket 0 of the fixed frame = `line0` − `window_offset` · period; error from the line covariance
-      (= spill position from all 81 buckets: no one-period window jumps, not pulled by a half-filled first bucket)
-    - `good`: rows to unwrap over (default all); others get NA
-    """
-    m = np.ones(len(df), dtype=bool) if good is None else np.asarray(good, dtype=bool)
-    d = df[m].sort_values(time_col)
-    _, off = unwrap_bucket0(d['line0'], d['period'])
-    df['window_offset'] = pd.Series(off, index=d.index).reindex(df.index).astype('Int64')
-    o = df['window_offset'].astype(float)
-    df['intercept'] = df['line0'] - o * df['period']
-    df['intercept_err'] = np.sqrt(df['line0_err'] ** 2 + o ** 2 * df['period_err'] ** 2 - 2 * o * df['line_cov'])
-    return df

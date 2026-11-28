@@ -3,7 +3,7 @@
 - Figure style (rcParams, width, date axis): `common/style.py`, set by each notebook
 - `segment_series`: σ and σR − σL per time chunk by segment with the median ± 3σ bands (segmentation and Data/MC figures)
 - Per-chunk series: one flat line + error band per chunk; grey = transition chunk of the run registry (`ev=`)
-- Segment colours (`SEG_COLORS`)
+- Segment colours (`SEG_COLORS_ALL`)
 """
 
 import pandas as pd
@@ -22,7 +22,7 @@ from common.style import SIGMA_YLIM, style_time_axis
 ASYM_COLORS = {'L': 'blue', 'R': 'red'}   # asym fit halves: σL blue, σR red
 MAX_GAP_HOURS = 24.0                      # centre line broken across longer gaps
 
-SEG_COLORS = {**_SEG_COLORS, **{s: UNSTABLE_COLOR for s in _ev1.UNSTABLE_SEGMENTS + _ev2.UNSTABLE_SEGMENTS}}   # unstable: black, as unsegmented chunks
+SEG_COLORS_ALL = {**_SEG_COLORS, **{s: UNSTABLE_COLOR for s in _ev1.UNSTABLE_SEGMENTS + _ev2.UNSTABLE_SEGMENTS}}   # unstable: black, as unsegmented chunks
 
 def plot_center_line(ax, df_sub, y_col, color, start_col='start', end_col='end'):
     """Line through chunk centres, broken across gaps > `MAX_GAP_HOURS`."""
@@ -90,14 +90,14 @@ def segment_series(fig, spec, d, ev, run):
     for seg in order:
         g = d[d['seg'] == seg]
         for ax, col in ((ax_s, 'sigma'), (ax_a, 'rl_asym')):
-            plot_chunk_series(ax, g, col, color=SEG_COLORS[seg], center=False)
+            plot_chunk_series(ax, g, col, color=SEG_COLORS_ALL[seg], center=False)
     for seg in order:
         g = d[d['seg'] == seg]
         a, b = g['start'].min(), g['end'].max()
         for ax, col in ((ax_s, 'sigma'), (ax_a, 'rl_asym')):
             med, s3 = median_3sigma(g[col])
-            ax.fill_between([a, b], med - s3, med + s3, color=SEG_COLORS[seg], alpha=0.07, lw=0, zorder=1)
-            ax.plot([a, b], [med, med], color=SEG_COLORS[seg], ls=':', lw=1.2, zorder=5, label=f'{med:.2f} ± {s3:.2f} ns')
+            ax.fill_between([a, b], med - s3, med + s3, color=SEG_COLORS_ALL[seg], alpha=0.07, lw=0, zorder=1)
+            ax.plot([a, b], [med, med], color=SEG_COLORS_ALL[seg], ls=':', lw=1.2, zorder=5, label=f'{med:.2f} ± {s3:.2f} ns')
     unstable = [s for s in labels if s in ev.UNSTABLE_SEGMENTS]
     u = d[d['unsegmented'] | d['seg'].isin(unstable)]
     for ax, col in ((ax_s, 'sigma'), (ax_a, 'rl_asym')):
@@ -121,7 +121,7 @@ def segment_series(fig, spec, d, ev, run):
     ax_a.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
     ax_a.set_ylabel(r'$\sigma_R - \sigma_L$ [ns]')
     meds = {ax: ax.get_legend_handles_labels()[1] for ax in (ax_s, ax_a)}
-    hs = [(Patch(color=SEG_COLORS[seg], alpha=0.15, lw=0), Line2D([], [], color=SEG_COLORS[seg], ls=':', lw=1.2)) for seg in order]
+    hs = [(Patch(color=SEG_COLORS_ALL[seg], alpha=0.15, lw=0), Line2D([], [], color=SEG_COLORS_ALL[seg], ls=':', lw=1.2)) for seg in order]
     ls = [f"{labels[seg]}\n$\\sigma$ = {ms}\n$\\sigma_R - \\sigma_L$ = {ma}" for seg, ms, ma in zip(order, meds[ax_s], meds[ax_a])]
     if len(u):
         hs.append(Line2D([], [], color=UNSTABLE_COLOR, lw=1.5))

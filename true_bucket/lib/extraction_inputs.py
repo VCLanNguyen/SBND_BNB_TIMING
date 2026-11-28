@@ -4,27 +4,23 @@
 - `SEGMENT_NAMES`: segment number → name, from the calibration run registries (`calibration/lib/event_timestamps_run{1,2}.py`); the extraction uses the stable segments `ad_response.SEGMENTS` (Run 1 Before Rotation B is unstable)
 - A trace enters a segment if it is good (`qc`), unclipped and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
 """
-import ast
-import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 import paths
+from common import section_libs
 from common.segments import chunk_mask
 from ad_response import SEGMENTS, MIN_AD, AD_MAX_CLIPPED, AD_CONFIGS, ad_config, Grid
 
-CALIB_LIB = str(Path(__file__).resolve().parents[2] / 'calibration' / 'lib')   # Sec. 6 run registries
-if CALIB_LIB not in sys.path:
-    sys.path.append(CALIB_LIB)
+section_libs.add('calibration')                                    # Sec. 6 run registries
 import event_timestamps_run1 as _ev1  # noqa: E402
 import event_timestamps_run2 as _ev2  # noqa: E402
 
 SEGMENT_NAMES = {run: {n: s for s, n in ev.SEGMENT_NUMBER.items()} for run, ev in ((1, _ev1), (2, _ev2))}
 
 
-def load_calibration(run):
+def load_calibration_run(run):
     """Fitted time chunks of the run (rows with a skip reason left out), sorted by start; `seg` = segment name (NaN: no segment)."""
     db = pd.read_csv(paths.CALIB[run], parse_dates=['start', 'end'])
     db = db[db['skip_reason'].fillna('') == ''].sort_values('start').reset_index(drop=True)
@@ -37,7 +33,7 @@ def load_calibration(run):
 def select_chunks(run, ad_only=True):
     """{key: dict(sel = chunk rows, ad = good unclipped trace fits with `chunk`, P = median chunk period)} for the run's segments;
     `ad_only`: only chunks with ≥ `MIN_AD` traces. `ad['i']` = row of the trace in the Step 1 fits (and bucket npz)."""
-    db = load_calibration(run)
+    db = load_calibration_run(run)
     f = pd.read_csv(paths.fits_csv(run), parse_dates=['ts'])
     f['i'] = np.arange(len(f))     # row order = buckets npz
     f = f[(f['qc'] == 'good') & (f['n_clipped'] <= AD_MAX_CLIPPED)].copy()
@@ -49,7 +45,7 @@ def select_chunks(run, ad_only=True):
         fc = f.copy()
         fc['chunk'] = -1
         for ci, r in sel.iterrows():
-            fc.loc[chunk_mask(fc, ast.literal_eval(str(r['run'])), r['start'], r['end']), 'chunk'] = ci
+            fc.loc[chunk_mask(fc, r['run'], r['start'], r['end']), 'chunk'] = ci
         n_ad = fc['chunk'].value_counts()
         if ad_only:
             sel = sel.loc[[ci for ci in sel.index if n_ad.get(ci, 0) >= MIN_AD]]

@@ -16,7 +16,7 @@ from scipy.special import gamma
 import paths
 import ad_trace as at
 from common.ad_configs import AD_CLIPPED, AD_CONFIGS
-from segments import select_chunks
+from extraction_inputs import select_chunks
 from ad_response import (AD_B_TIE, BIN_NS, N_BUCKETS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, ad_config, rt_group, trace_profiles,
                          Grid, bunch_shape, bunch_rms, ad_groups, ad_kernels_configs, ad_fit_fwd, ad_window,
                          AD_FWD_N, SEGMENTS, BL, ECHOES, AD_BOOT, AD_H1M, AD_H1M_HANDLE, AD_H1M_TAU_VAR, AD_H1M_NECHO_VAR,
@@ -63,7 +63,7 @@ def _bucket_histograms(t, s, pos, P, valid):
 
 def _traces(run):
     """Yield (segment key, chunk row index j, row, baseline-subtracted samples, raw, bucket positions, amplitudes, trailing edge) for every
-    usable trace of the analysis segments (`segments.select_chunks`); tail reference = the last bucket (core or fitted edge) above half the
+    usable trace of the analysis segments (`extraction_inputs.select_chunks`); tail reference = the last bucket (core or fitted edge) above half the
     median bucket amplitude, None if a weaker bucket follows it (no clean tail)."""
     with np.load(paths.buckets_npz(run), allow_pickle=True) as bk:
         for key, ch in select_chunks(run).items():
@@ -249,7 +249,7 @@ def corrected_histograms(models, runs=(1, 2), positions='corrected', keep_sub=Fa
 
 
 def build_groups(d, w):
-    """Segment `d` (`segments.segment_inputs`, one AD config) with its groups rebuilt from the per-bucket histograms `w` (corrected or not): one group per round-trip group
+    """Segment `d` (`extraction_inputs.segment_inputs`, one AD config) with its groups rebuilt from the per-bucket histograms `w` (corrected or not): one group per round-trip group
     (`group_mask`: head from `TB_HEAD_FIRST`), mean ÷ median amplitude ± scatter / √n; `grp_m` = group."""
     g, per = d['grid'], ad_config(w['ts'])
     cfg = str(d['grp_config'][0])
@@ -499,7 +499,8 @@ def tb_context(data, wb, keys=None, fitted=None):
     for k in keys:
         w = np.array([np.nansum(wb[k]['amp'][:, group_mask(DSF[k]['P'], m)]) for m in range(N_GROUPS)])
         WTG[k] = w / w.sum()
-    return dict(keys=list(keys), DSF=DSF, HEAD=HEAD, HF=HF, H1MF=H1MF, RTF=RTF, RRF=RRF, KF=ad_kernels_configs(DSF, keys, RRF, h1m=H1MF), WTG=WTG)
+    return dict(keys=list(keys), DSF=DSF, HEAD=HEAD, HF=HF, H1MF=H1MF, RTF=RTF, RRF=RRF, KF=ad_kernels_configs(DSF, keys, RRF, h1m=H1MF), WTG=WTG,
+                S2=None)                                   # tuned s²: set by `with_s2`
 
 
 TB_START_SIG = ((0.55, 1.3), (0.85, 0.85), (1.3, 0.55), (0.4, 1.7), (1.7, 0.4))     # multi-start grid: (σL, σR) in units of the group's b RMS
@@ -541,12 +542,15 @@ def mean_offsets(P, ps):
 def tb_fits(ctx, k, K=None, d=None, wt=None, n=AD_FWD_N, q0=None, cond=AD_B_COND, s2=None, floor=0.0, align='x0'):
     """Steps 5-6 for segment `k`: agg2 ⊗ R_AD per group at ±`n` σ_AD under `cond` (`ad_cond_fits`, warm starts = free fits `best_group_fit`), mixture
     of the group b (`group_mixture`, weights `wt`) ⊗ G(s2) (`b_smear`) → dict(fg, mix, mix_ad (before the smear), s2);
-    `K` / `d` / `wt` default to the nominal context; `s2` None = the tuned s² of the context (`ctx['S2']`, 0 before the tune) for the AD configs in `AD_B_S2_CONFIGS`, else 0; error variants: `floor` (error floor of the conditioned fits, `floored`; start fits unfloored),
+    `K` / `d` / `wt` default to the nominal context; `s2` None = the tuned s² of the context (`ctx['S2']`, set by `with_s2`; raises before the tune) for the AD configs in `AD_B_S2_CONFIGS`, else 0; error variants: `floor` (error floor of the conditioned fits, `floored`; start fits unfloored),
     `align` 'x0' (nominal: x₀ frame) or 'mean' (each group's mean at 0, `mean_offsets`)"""
     K = ctx['KF'][k] if K is None else K
     d = ctx['DSF'][k] if d is None else d
     wt = ctx['WTG'][k] if wt is None else wt
-    s2 = (ctx.get('S2', 0.0) if str(d['grp_config'][0]) in AD_B_S2_CONFIGS else 0.0) if s2 is None else s2
+    if s2 is None:
+        s2 = ctx.get('S2') if str(d['grp_config'][0]) in AD_B_S2_CONFIGS else 0.0
+        if s2 is None:
+            raise ValueError(f'{k}: s² not tuned in this context -- pass s2 (0 = b before s²) or call with_s2 first')
     bk = [ad_groups(d, K, groups=(m,)) for m in range(N_GROUPS)]
     base = [best_group_fit(dm, km, n, None if q0 is None else q0[m]) for m, (dm, km) in enumerate(bk)]
     fg = ad_cond_fits(floored(d, floor) if floor else d, K, base, cond, n, None if q0 is None else 3)
@@ -594,7 +598,7 @@ def tb_bootstrap(ctx, wb, fits, n_boot=AD_BOOT, seed=0, level='auto'):
         K21 = ad_kernels_configs(Db, k21, ctx['RRF'], h1m={AD_H1M['config']: (AD_H1M['base'], h1m_instrument(hp))})
         for k in keys:
             wt = np.nansum(TP[k][1][idx[k]], 0)
-            f = tb_fits(ctx, k, K=K21.get(k, ctx['KF'][k]), d=Db[k], wt=wt / wt.sum(), q0=[g['q'] for g in fits[k]['fg']])
+            f = tb_fits(ctx, k, K=K21.get(k, ctx['KF'][k]), d=Db[k], wt=wt / wt.sum(), q0=[g['q'] for g in fits[k]['fg']], s2=0.0)   # b before s² (`with_s2`)
             out[k].append([tb_values(f['mix'])[p] for p in TB_SAVE_PARS])
             pre[k].append(f['mix_ad'])
     return {k: np.array(v) for k, v in out.items()}, pre

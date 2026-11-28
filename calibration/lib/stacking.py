@@ -78,7 +78,7 @@ def apply_to_tree(raw_df, db):
     chunk = np.full(n, -1)
     cols = {k: np.full(n, np.nan) for k in ('bucket', 'pos', 'resid')}
     status = np.full(n, 'no_chunk', dtype=object)
-    run, ts, t = out['run'].values, out['ts'].values, out['bunch_corrected'].values
+    t = out['bunch_corrected'].values
     bad = out['opflash_t0_corrected_ns'].values <= BAD_TIME
     for i, row in db.iterrows():
         m = chunk_mask(out, row['run'], row['start'], row['end'])
@@ -97,7 +97,7 @@ def apply_to_tree(raw_df, db):
     return out
 
 
-def _asymgaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
+def _asym_gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
     """Neyman chi2/ndof of `asymmetric_gaussian` vs raw counts in `mask`; model scaled by the full histogram sum."""
     model_counts = asymmetric_gaussian(bins_mid[mask], *popt) * raw_counts.sum() * bin_width
     chi2 = np.sum(((raw_counts[mask] - model_counts) ** 2) / np.clip(raw_counts[mask], 1, None))
@@ -117,4 +117,4 @@ def stacked_bunch_fit(resid, period, window_sigma=2.5, nbins=77):
     pa, ca = fit_asym_gaussian(mid, h, n, mask, ps)
     return dict(mid=mid, bw=bw, n=n, mask=mask, xx=np.linspace(mid[mask][0], mid[mask][-1], 400), k=len(resid) * bw,
                 ps=ps, es=np.sqrt(np.diag(cs)), chi_s=gaussian_chi2ndof(mid, n, bw, ps, mask),
-                pa=pa, ea=np.sqrt(np.diag(ca)), chi_a=_asymgaussian_chi2ndof(mid, n, bw, pa, mask))
+                pa=pa, ea=np.sqrt(np.diag(ca)), chi_a=_asym_gaussian_chi2ndof(mid, n, bw, pa, mask))
