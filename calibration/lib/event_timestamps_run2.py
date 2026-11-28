@@ -108,7 +108,7 @@ NARROW_BUNCH = (
     (t06a_narrow_bunch2_on, t06a_narrow_bunch2_off),
 )
 
-# --- Stacking segments: wide / normal_a / normal_b / narrow (TN Sec. 5.4, App. B) -- same format and rule as Run 1 ---
+# --- Stacking segments: wide / normal_a / normal_b / narrow (tech note Sec. "Segmentation by Bunch Width") -- same format and rule as Run 1 ---
 # - One row per segment, like `FINE_SPLITS`: (number, name, windows, status, beam state, evidence); number None = own beam state, not segmented
 # - Boundary = first entry after the change (on a chunk edge); a chunk takes the innermost row whose window contains it (`registry.segment_row`)
 # - wide: Jan-Feb high σ, up to the 02-17 announced downtime

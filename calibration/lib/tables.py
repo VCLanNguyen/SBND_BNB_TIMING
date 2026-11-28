@@ -96,7 +96,7 @@ def segment_tables(rows, summ):
             sm = summ.get((run, name), dict(chunks=0))
             assert int(sm['chunks']) == n, (run, name, sm['chunks'], n)   # registry segments = CSV labels
             per = np.array([float(r['period']) for r in rows[run] if r['segment'].split('.')[0] == str(num) and r['constants'] == 'Yes'])
-            q16, med, q84 = np.quantile(per, [0.16, 0.5, 0.84])   # P column (user 11-25, cited by Sec. 8.1 Step C2): median ± 3σ of the chunk periods, as σ
+            q16, med, q84 = np.quantile(per, [0.16, 0.5, 0.84])   # P column (cited by the tech note Step C2): median ± 3σ of the chunk periods, as σ
             vals = '-- & -- & --' if status == 'Unstable' else f"${med:.4f} \\pm {3 * (q84 - q16) / 2:.4f}$ & {pm(sm, 'sigma')} & {pm(sm, 'rl_asym')}"
             out.append(f"        {SEG_NAME[run][str(num)]} & {span} & {status} & {n} & {vals} \\\\")
         out.append(r'        \midrule' if run == 1 else r'        \bottomrule')

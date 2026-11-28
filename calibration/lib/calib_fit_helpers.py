@@ -33,7 +33,7 @@ SKEW_KEYS = ('sigma_l', 'sigma_l_err', 'sigma_r', 'sigma_r_err')   # asym fit to
 
 RAW_COLUMNS = ('run', 'subrun', 'event', 'slice_id', 'opflash_t0_ns', 'nu_tof_light_ns', 'nu_tof_charge_ns',
                'opflash_t0_corrected_ns', 'frame_tdc_rwm_ns', 'frame_hlt_beam_gate_ns', 'tdc_rwm_ns',
-               'hlt_beam_gate_ns')   # pre-v2 tree branches
+               'hlt_beam_gate_ns')   # branches of older ntuples
 SLICE_KEY = ['run', 'subrun', 'event', 'slice_id']
 
 CACHE_COLUMNS = RAW_COLUMNS + ('particle_prop_time_ns', 'nu_score', 'bfm_score', 'nu_vtx_x', 'nu_vtx_y', 'nu_vtx_z')
@@ -64,7 +64,7 @@ def load_run_raw(run, columns=RAW_COLUMNS, cache=True, **kw):
 
 def load_raw_df(path, columns=RAW_COLUMNS, step_size='200 MB'):
     """Load `timingCalibTree` into a per-entry df.
-    - Reads only `columns` (the module-v2 tree has 71 branches), filtered per read step to keep memory low
+    - Reads only `columns` (the ntuple tree has 71 branches), filtered per read step to keep memory low
     - Keeps status 0 only (`corr_flash_status`: entry with a corrected flash); trees without the branch are not cut
     - Drops rows with an invalid RWM: `tdc_rwm_ns` = 0 (gen2 default) or max uint64 (develop default)
     - De-duplicates on (run, subrun, event, slice_id), first row kept

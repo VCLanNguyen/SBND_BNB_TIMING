@@ -97,7 +97,7 @@ BAD_RUNS = (
     18549,
 )
 
-# --- Stacking segments: before_a / before_b / before_c / during / after (TN Sec. 5.4, App. B) ---
+# --- Stacking segments: before_a / before_b / before_c / during / after (tech note Sec. "Segmentation by Bunch Width") ---
 # - One row per segment, like `FINE_SPLITS`: (number, name, windows, status, beam state, evidence); number None = own beam state, not segmented
 # - Boundary = first entry after the change (on a chunk edge); a chunk takes the innermost row whose window contains it (`registry.segment_row`)
 # - 'before' cut at two beam downtimes (chunk-σ stability scan over the ≥ 1 h SBND gaps)
