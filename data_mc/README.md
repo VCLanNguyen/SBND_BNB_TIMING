@@ -11,13 +11,16 @@ data_mc/
   prepare_data_mc.ipynb   preselection, Steps M1–M3, U1–U2, C1–C2 → one figure per step (tech note Figs. "Step M2" … "Step C2");
                           data vs MC per segment with the MC error band from b (tech note Sec. "Comparison as Shipped in Production")
   bias_correction.ipynb   Data/MC bias correction: variables, x0 bias, fit, before / after (tech note Sec. "Data/MC Bias Correction", its apps.);
-                          data vs MC per segment with the correction (tech note Sec. "Comparison with Data/MC Bias Correction")
+                          needs no true bucket: runs before `true_bucket/errors.ipynb` (its s² tune uses the data correction)
+  comparison_corrected.ipynb  data vs MC per segment with the correction (tech note Sec. "Comparison with Data/MC Bias Correction")
   lib/
-    inputs.py             paths (`set_paths`), data entries (applied calibration + preselection variables, cached), MC slices, true bucket b + its error variants
-    steps.py              one function per step of the tech note section, `prepare` = all steps for one segment, `mc_with_b` = the MC with another b
+    inputs.py             paths (`set_paths`), true bucket b + its error variants; data entries, MC slices from `common/samples.py`
+    steps.py              one function per step of the tech note section, `prepare` = all steps for one segment, `mc_with_b` = the MC with another b;
+                          preselection and Steps C1 / C2 from `common/samples.py`
     figures.py            one figure per step
     comparison.py         data vs MC per segment: bins, χ², MC error band from b (`b_band`), per-run figure (time series from `calibration/lib`)
-    bias_correction.py    bias correction: variables, data / MC slices, x0 and x0 bias, blocks, joint fit, offsets, `shift`, CSVs
+    bias_correction.py    bias correction: data / MC slices, x0 and x0 bias, blocks, joint fit, offsets, CSVs; variables and applying it
+                          (`values`, `shift`, `corrector`) from `common/bias_shift.py` (shared with the s² tune)
     bias_figures.py       bias correction figures (tech note Sec. "Data/MC Bias Correction" and its apps.)
 ```
 
@@ -25,7 +28,7 @@ data_mc/
 
 Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calibration CSVs (`config.CALIB_CSV`, from `calibration/`), true bucket b and its error variants (`config.TRUE_BUCKET`, `config.TRUE_BUCKET_VARIANTS`, from `true_bucket/`), run order, time and memory.
 
-- The calibration is applied with the Sec. 6 code (`calibration/lib`: `load_raw_df`, `apply_to_tree`), added to the path by `inputs.set_paths`
+- The calibration is applied with the Sec. 6 code (`calibration/lib`: `load_raw_df`, `apply_to_tree`), added to the path by `common.samples.set_paths`
 - The MC ntuple has no `gen2vtx`: t_b uses z_true / c for the flight to the TPC front face (tech note Step M2)
 - `KEY` in the Setup of `prepare_data_mc.ipynb` = segment of the step figures (tech note: Run 2 Narrow)
 - Outputs go to `OUT_DIR/data_mc/`:
@@ -33,7 +36,8 @@ Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calib
 | Notebook | Writes |
 |---|---|
 | `prepare_data_mc` | `run{1,2}/data_entries.pkl` (+ `.json` stamp), `figures/results_mc_build_*.png`, `figures/results_data_mc_run{1,2}.png` |
-| `bias_correction` | `bias_correction/{data,mc}_{blocks,offsets}.csv`, `bias_correction/variables.npz`, `figures/slice_corr_*.png`, `figures/results_data_mc_corr_run{1,2}.png` |
+| `bias_correction` | `bias_correction/{data,mc}_{blocks,offsets}.csv`, `bias_correction/variables.npz`, `figures/slice_corr_*.png` |
+| `comparison_corrected` | `figures/results_data_mc_corr_run{1,2}.png` |
 
 ## Outputs
 

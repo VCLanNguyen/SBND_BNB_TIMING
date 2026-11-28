@@ -1,7 +1,8 @@
 """Tech note Sec. "Data/MC Bias Correction": one time shift per slice, fitted on data and on MC separately, removes the dependence of the slice
 time on the reconstructed position, light and charge variables.
 
-- Variables: `values` (ntuple columns `RAW` → the correction variables, log₁₀ where `LOG`)
+- Variables (`values`), applying a fitted correction (`read`, `shift`, `corrector`), segment slices (`data_rows`): `common/bias_shift.py` (shared with
+  the s² tune of `true_bucket/`)
 - Samples: `data_sample` (data after Step C2, every segment of `comparison.SEGS` together), `mc_sample` (truth-matched MC reco time relative to
   its generator bucket)
 - x0 of a set of slices: `x0_cells` (mean within ± `win`, iterated); x0 bias per equal-count bin of a variable: `x0_bias`
@@ -19,17 +20,9 @@ import scipy.sparse as sps
 
 import inputs
 from comparison import SEGS
-from steps import CORE_N, MC_P, c1_fit, c2_fold, data_core, mc_peak, preselection, T_reco
+from steps import CORE_N, MC_P, c1_fit, c2_fold, mc_peak, T_reco
+from common.bias_shift import RAW, RAW_PLOT, VARS, PLOT_VARS, LOG, values, cells_eval, shift, read, corrector, data_rows  # noqa: F401
 
-RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_x', 'y': 'nu_vtx_y', 'z': 'nu_vtx_z',
-       'flash_y': 'bfm_flash_center_y', 'flash_z': 'bfm_flash_center_z', 'pe': 'bfm_flash_pes', 'q': 'bfm_charge_total',
-       'flash_wy': 'bfm_flash_width_y', 'flash_wz': 'bfm_flash_width_z', 'cx': 'bfm_charge_center_x', 'cwx': 'bfm_charge_width_x'}   # input → ntuple column
-RAW_PLOT = {'cy': 'bfm_charge_center_y', 'cz': 'bfm_charge_center_z', 'cwy': 'bfm_charge_width_y', 'cwz': 'bfm_charge_width_z',
-            'score': 'bfm_score', 'chi2': 'bfm_chi2'}   # distributions only
-SENTINEL, PP_SENTINEL = -9000.0, 1e6        # value ≤ SENTINEL, or propagation time ≥ PP_SENTINEL = missing
-VARS = ('ax', 'pp', 'ph', 'flash_wy', 'flash_wz', 'y', 'flash_y', 'z', 'flash_z', 'dz', 'pe', 'q', 'pe_q', 'acx', 'cwx')   # correction variables
-PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC distribution only (tech note App. "Variables")
-LOG = {'pp', 'pe', 'q', 'pe_q'}             # used as log₁₀
 STRUCTURE = (('ax', None, False), ('pp', None, True), ('ph', None, True), ('cwx', None, True), ('pe', None, True), ('flash_wy', None, True),
              ('q', 'pe_q', True), ('flash_wz', None, True), ('acx', None, True), ('flash_y', 'y', True), ('flash_z', 'z', True),
              ('dz', None, True))            # blocks (u, v or None, per |x| band): base curve in |x|, 1D curves, 2D maps (tech note App. "Blocks")
@@ -47,24 +40,6 @@ STOP = 1e-4                                 # joint fit: stop when fewer than th
 N_BIAS_BINS = 12                            # equal-count bins of the x0 bias
 
 
-def values(df, plot=False):
-    """Correction variables per slice (`VARS`, float32) from the `RAW` columns of `df`: missing → NaN; ax = |x|, dz = flash z − vertex z,
-    pe_q = flash PE / slice charge, acx = |charge centre x|; log₁₀ for `LOG` (≤ 0 → NaN); `plot` adds `PLOT_VARS` (`RAW_PLOT` columns as read)."""
-    r = {}
-    for k, c in (RAW | RAW_PLOT if plot else RAW).items():
-        a = df[c].values.astype(float)
-        r[k] = np.where(np.isfinite(a) & (a > SENTINEL) & ((a < PP_SENTINEL) if k in ('pp', 'ph') else True), a, np.nan)
-    r['ax'], r['dz'], r['acx'] = np.abs(r['x']), r['flash_z'] - r['z'], np.abs(r['cx'])
-    r['pe_q'] = np.where(r['q'] > 0, r['pe'] / np.where(r['q'] > 0, r['q'], 1.0), np.nan)
-    out = {}
-    for v in VARS + (PLOT_VARS if plot else ()):
-        a = r[v]
-        if v in LOG:
-            a = np.where(a > 0, np.log10(np.where(a > 0, a, 1.0)), np.nan)
-        out[v] = a.astype(np.float32)
-    return out
-
-
 def _sample(df, t, P, seg):
     # slices with both propagation times → dict(V, grp = flash TPC, ax, r0 = slice time, P per slice, seg, win, n)
     V = values(df, plot=True)
@@ -76,11 +51,6 @@ def _sample(df, t, P, seg):
     Pm = float(np.median(P))
     win = WIN_N * abs(c1_fit(r0, Pm)['s'])
     return dict(V=V, grp=grp, ax=V['ax'].astype(float), r0=r0, P=P, seg=seg, win=win, n=len(r0))
-
-
-def data_rows(d, run, seg):
-    """Data entries of the segment used by `steps.prepare`: preselected, 81 core buckets (same order as its `data_time`)."""
-    return d[data_core(d, inputs.segment_number(run, seg)) & preselection(d)]
 
 
 def data_sample(D):
@@ -228,21 +198,6 @@ def block_cells(s, spec):
     return t[t['n'] >= N_MIN].reset_index(drop=True)
 
 
-def cells_eval(u, v, uc, vc, x0):
-    """Cell map at (u, v) per slice: per u bin x0 linear in v between its cells, flat beyond; between u bins linear in u, flat beyond the first /
-    last bin (one cell per u bin = a 1D curve in u)."""
-    gp, ge, gx = (np.asarray(a, float) for a in (uc, vc, x0))
-    u, v = np.asarray(u, float), np.asarray(v, float)
-    c = np.unique(gp)
-    F = np.stack([np.interp(v, ge[m][np.argsort(ge[m])], gx[m][np.argsort(ge[m])]) for m in (gp == a for a in c)])
-    if len(c) == 1:
-        return F[0]
-    k = np.clip(np.searchsorted(c, u, side='right') - 1, 0, len(c) - 2)
-    w = np.clip((u - c[k]) / (c[k + 1] - c[k]), 0.0, 1.0)
-    n = np.arange(len(u))
-    return (1 - w) * F[k, n] + w * F[k + 1, n]
-
-
 def _weights(s, tab):
     # slices × cells of `tab`: the interpolation weights of `cells_eval` (value missing → no weight); beyond the last |x| band → last band
     u, v = tab['u'].iloc[0], tab['v'].iloc[0]
@@ -325,25 +280,6 @@ def fit(s):
     return s
 
 
-def shift(tab, off, V, grp, seg):
-    """Shift per slice [ns] = Σ blocks (`cells_eval` per block, flash TPC `grp` and |x| band; beyond the last band → last band; value missing → 0
-    for that block) + offset of the slice's (segment `seg`, flash TPC); `V` = `values`; no offset row → NaN."""
-    grp, ax = np.asarray(grp), np.asarray(V['ax'], float)
-    sh = np.zeros(len(grp))
-    for _, tb in tab.groupby('block', sort=True):
-        u, v = tb['u'].iloc[0], tb['v'].iloc[0]
-        uv = np.asarray(V[u], float)
-        vv = np.asarray(V[v], float) if isinstance(v, str) and v else np.zeros(len(grp))
-        ok = np.isfinite(uv) & np.isfinite(vv)
-        top = tb['x_hi'].max()
-        for (g, lo, hi), b in tb.groupby(['grp', 'x_lo', 'x_hi']):
-            m = ok & (grp == g) & (ax >= lo) & ((ax < hi) | (hi == top))
-            if m.any():
-                sh[m] += cells_eval(uv[m], vv[m], b['uc'].values, b['vc'].values, b['x0'].values)
-    key = pd.Series(np.asarray(seg).astype(str)) + '|' + pd.Series(grp).astype(str)
-    return sh + key.map(dict(zip(off['seg'].astype(str) + '|' + off['grp'].astype(str), off['offset']))).astype(float).values
-
-
 def spec_of(tb):
     """(u, v or None, banded) of one block's cells."""
     v = tb['v'].iloc[0]
@@ -358,12 +294,6 @@ def write(s, name):
     s['tab'].to_csv(p[0], index=False)
     s['off'].to_csv(p[1], index=False)
     return p
-
-
-def read(name):
-    """(cells, offsets) written by `write`."""
-    d = f'{inputs.OUT}/bias_correction'
-    return pd.read_csv(f'{d}/{name}_blocks.csv', keep_default_na=False), pd.read_csv(f'{d}/{name}_offsets.csv', keep_default_na=False)
 
 
 def mc_rows(m, u, p):
@@ -383,15 +313,3 @@ def corrected(p, d_seg, mc_seg, data_cells, mc_cells):
     return out
 
 
-def corrector(df, cells, seg, P):
-    """The bias correction of one sample (rows `df` in time order, cells (tab, off), segment label) as a function of its Step C2 times:
-    t ↦ slices with both propagation times, t − `shift`, then Steps C1 and C2 again (as `corrected`; the shift is computed once)."""
-    V = values(df)
-    ok = np.isfinite(V['pp']) & np.isfinite(V['ph'])
-    V = {v: a[ok] for v, a in V.items()}
-    sh = shift(*cells, V, df['flash_tpc'].values.astype(int)[ok], np.full(ok.sum(), seg))
-
-    def f(t):
-        t = c2_fold(t[ok] - sh, P)
-        return c2_fold(t - c1_fit(t, P)['mu'], P)
-    return f

@@ -11,7 +11,7 @@ true_bucket/
   fetch_traces.ipynb     optional: rebuild the raw-trace store from IFBeam (Fermilab network)
   trace_fits.ipynb       Step 1: fit every trace (81 buckets, positions, period, σ, QC)
   true_bucket.ipynb      Steps 2-6: reflections removed, 4 groups, R_AD, forward fit → b per segment
-  errors.ipynb           Step 6 items 2-3: s² tune (SBND data and MC of Sec. 8), b per segment, total errors + cross-segment covariance + b of every error variant
+  errors.ipynb           Step 6 items 2-3: s² tune (SBND data and MC of Sec. 8, data bias-corrected; `data_mc/bias_correction.ipynb` first), b per segment, total errors + cross-segment covariance + b of every error variant
   results.ipynb          results figure and tables (tech note Fig. ad_results, Tab. ad_results, App. Tab. ad_errors_rms)
   figures.ipynb          tech note figures of Steps 1-6 and of the appendix "True Bucket Extraction per Segment"
   sbnd_vs_ad.ipynb       SBND data vs raw RWM traces per time chunk (tech note Sec. "SBND Data and Raw RWM Traces Comparison")
@@ -20,7 +20,7 @@ true_bucket/
     segments.py          time chunks and segments from the calibration CSV, traces per segment
     ad_response.py       R_AD (cable, scope, echoes, taps, 1 MΩ H), true-bucket shape, forward fit
     true_bucket.py       Steps 2-6 over the whole spill, s² tune, errors, products on disk
-    s2_inputs.py         SBND and MC inputs of the s² tune, from the Sec. 8 loaders (`data_mc/lib`: preselection only)
+    s2_inputs.py         SBND and MC inputs of the s² tune: Sec. 8 samples with the data bias correction (`common/samples.py`, `common/bias_shift.py`)
     step_figures.py      tech note figures of the extraction steps (`figures.ipynb`)
     tables.py            tech note tables: ad_results, ad_errors_rms (LaTeX)
     paths.py             input / output paths (`set_paths`), CSV writer

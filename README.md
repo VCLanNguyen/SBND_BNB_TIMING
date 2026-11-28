@@ -7,7 +7,7 @@ Code of the SBND timing tech note (SBN-doc-XXXXX, TODO), Secs. 6-8: the RWM cali
 | `calibration/` | Sec. 6 "RWM Calibration", App. "Time Chunks" | ntuple → calibration CSV per run (bucket positions, period, σ, σR − σL per time chunk), segments |
 | `true_bucket/` | Sec. 7 "True Bucket Extraction from Raw RWM Traces", App. "True Bucket Extraction per Segment" | raw RWM traces → true bucket b per segment + errors; SBND vs raw AD |
 | `data_mc/` | Sec. 8 "SBND Data/MC Comparison", Apps. "Bias Correction Variables / Blocks" | data and MC prepared, compared per segment, Data/MC bias correction |
-| `common/` | | shared by the three: segment names and colours, time-chunk rule, figure style, AD configs, fit primitives, CSV writer / md5 |
+| `common/` | | shared by the three: segment names and colours, time-chunk rule, figure style, AD configs, fit primitives, CSV writer / md5, SBND data and MC samples, applying the bias correction |
 | `config.py` | | the input paths: the only file to edit |
 
 Each folder has its own README: layout, outputs, how to change the method.
@@ -46,19 +46,19 @@ What a section needs when the sections before it were not run:
 | To run | Needs |
 |---|---|
 | `calibration/segmentation`, `overview`, `apply_calibration` | `CALIB_CSV` (shipped copies) + `NTUPLE` |
-| `true_bucket/`, from `trace_fits` on | `CALIB_CSV` (shipped copies) + `AD_STORE`, `NTUPLE`, `MC_TREE` (s² tune in `errors`) |
+| `true_bucket/`, from `trace_fits` on | `CALIB_CSV` (shipped copies) + `AD_STORE`, `NTUPLE`, `MC_TREE`, and `data_mc/bias_correction` run first (s² tune in `errors`) |
 | `true_bucket/errors`, `results`, `figures`, `sbnd_vs_ad` | the `trace_fits` and `true_bucket` outputs (not shipped; `results`, `figures` also the `errors` outputs): run `true_bucket/` from `trace_fits` |
 | `data_mc/` | `CALIB_CSV`, `TRUE_BUCKET`, `TRUE_BUCKET_VARIANTS` (shipped copies) + `NTUPLE`, `MC_TREE` |
 
 ## Run
 
-From the repo root, in the environment of Setup, in this order (each notebook reads the outputs of the ones before it); the loop stops at the first notebook that fails:
+From the repo root, in the environment of Setup, in this order (each notebook reads the outputs of the ones before it; `data_mc/bias_correction` needs no true bucket and runs before `true_bucket/errors`, whose s² tune uses the data correction); the loop stops at the first notebook that fails:
 
 ```bash
 OUT=$(python -c 'import config; print(config.OUT_DIR)')
 for nb in calibration/calibration calibration/segmentation calibration/overview calibration/apply_calibration \
-          true_bucket/trace_fits true_bucket/true_bucket true_bucket/errors true_bucket/results true_bucket/figures true_bucket/sbnd_vs_ad \
-          data_mc/prepare_data_mc data_mc/bias_correction; do
+          true_bucket/trace_fits true_bucket/true_bucket data_mc/bias_correction true_bucket/errors true_bucket/results true_bucket/figures \
+          true_bucket/sbnd_vs_ad data_mc/prepare_data_mc data_mc/comparison_corrected; do
     jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=-1 $nb.ipynb --output-dir $OUT/executed/$(dirname $nb) \
         || { echo "FAILED: $nb"; break; }
 done
@@ -74,12 +74,13 @@ Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~71
 | `calibration/apply_calibration` | 13 s | 1.5 GB | nothing (demonstration, one run: `RUN` in its Setup, 1 by default) |
 | `true_bucket/trace_fits` | 3.6 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
 | `true_bucket/true_bucket` | 10 min | 2.1 GB | caches (b before s²) |
-| `true_bucket/errors` | 42 min | 0.8 GB | s² tune (data and MC ntuples, Sec. 8 preselection) → `true_bucket/true_bucket_density.npz`; `true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz` (progress: `errors_progress.log`) |
+| `true_bucket/errors` | 42 min | 0.8 GB | s² tune (data and MC ntuples, Sec. 8 preselection and data bias correction) → `true_bucket/true_bucket_density.npz`; `true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz` (progress: `errors_progress.log`) |
 | `true_bucket/results` | 4 s | 0.2 GB | `true_bucket/figures/ad_results.png`, `true_bucket/tables/*.tex` |
 | `true_bucket/figures` | 1.8 min | 2.3 GB | `true_bucket/figures/ad_*.png` |
 | `true_bucket/sbnd_vs_ad` | 14 s | 0.3 GB | `true_bucket/figures/results_sbnd_vs_ad_*.png`, `true_bucket/tables/table_results_sbnd_vs_ad.tex` |
 | `data_mc/prepare_data_mc` | 2.7 min | 5.4 GB | `data_mc/run{1,2}/data_entries.pkl`, `data_mc/figures/results_mc_build_*.png`, `results_data_mc_run{1,2}.png` |
-| `data_mc/bias_correction` | 7.3 min | 5.8 GB | `data_mc/bias_correction/*`, `data_mc/figures/slice_corr_*.png`, `results_data_mc_corr_run{1,2}.png` |
+| `data_mc/comparison_corrected` | | | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
+| `data_mc/bias_correction` | 7.3 min | 5.8 GB | `data_mc/bias_correction/*`, `data_mc/figures/slice_corr_*.png` |
 
 - `true_bucket/fetch_traces.ipynb` (optional, not in the loop): rebuilds the raw-trace store from IFBeam (Fermilab network), writing only missing keys
 
@@ -99,7 +100,7 @@ Outputs under `OUT_DIR` (default `output/`); the executed notebooks go to `OUT_D
 | Sec. 8 "How to Prepare Data and MC": step figures | `data_mc/prepare_data_mc` | `data_mc/figures/results_mc_build_*.png` |
 | Sec. 8 "Comparison as Shipped in Production" | `data_mc/prepare_data_mc` | `data_mc/figures/results_data_mc_run{1,2}.png` |
 | Sec. 8 "Data/MC Bias Correction", Apps. "Bias Correction Variables / Blocks" | `data_mc/bias_correction` | `data_mc/figures/slice_corr_*.png` |
-| Sec. 8 "Comparison with Data/MC Bias Correction" | `data_mc/bias_correction` | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
+| Sec. 8 "Comparison with Data/MC Bias Correction" | `data_mc/comparison_corrected` | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
 
 How-to figures and tables of the method sections (not results) are made by tech note scripts, not by this repo: Sec. 6 calibration steps (`chunkfit_step*`), Tab. chunk_stats, App. "Timeline", Sec. 7 inputs (`ad_full_trace`, `ad_scope_settings`, Tabs. scope settings, trace periods, R_AD parts).
 
