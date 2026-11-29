@@ -17,7 +17,7 @@ import urllib3
 import warnings
 from scipy.optimize import curve_fit
 
-from common.fit_primitives import (linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
+from common.fit_primitives import (N_CORE_BUCKETS, linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
                                      line_terms, add_window_offset)
 
 
@@ -289,9 +289,9 @@ def fit_trace(samples, trailer, model='sym'):
         raise ValueError('no beam')
 
     half = int(round(BUCKET_WINDOW_NS / dt_ns))
-    buckets = find_dynamic_buckets(s, t, expected_n=81, min_distance=int(MIN_BUCKET_DIST_NS / dt_ns), window=half)
-    if len(buckets) != 81:
-        raise ValueError(f'{len(buckets)}/81 buckets')
+    buckets = find_dynamic_buckets(s, t, expected_n=N_CORE_BUCKETS, min_distance=int(MIN_BUCKET_DIST_NS / dt_ns), window=half)
+    if len(buckets) != N_CORE_BUCKETS:
+        raise ValueError(f'{len(buckets)}/{N_CORE_BUCKETS} buckets')
     if buckets[0] < half or buckets[-1] + half + 1 > len(s):
         raise ValueError('bucket at trace edge')
 
@@ -310,7 +310,7 @@ def fit_trace(samples, trailer, model='sym'):
     if np.abs(popts[:, 3:]).max() > MAX_SIGMA:
         raise ValueError('bucket sigma > 5 ns')
 
-    k = np.arange(81)
+    k = np.arange(N_CORE_BUCKETS)
     lp, lc = curve_fit(linear, k, pos, sigma=pos_err, absolute_sigma=True)
     resid = pos - linear(k, *lp)
     period = lp[0]
@@ -337,7 +337,7 @@ def fit_trace(samples, trailer, model='sym'):
     row['n_buckets'] = len(pos) + int(np.isfinite(edges['edge_index']).sum())
     per_bucket = dict(peak_positions=pos, peak_pos_err=pos_err, period_resid=resid,
                       bucket_amp=popts[:, 1], bucket_sigma=popts[:, 3],
-                      bucket_sigma_r=popts[:, 4] if model == 'asym' else np.full(81, np.nan), **edges)
+                      bucket_sigma_r=popts[:, 4] if model == 'asym' else np.full(N_CORE_BUCKETS, np.nan), **edges)
     return row, per_bucket
 
 
@@ -357,7 +357,7 @@ def fit_entries(d, model='sym', **meta):
             r.update(fit)
         except ValueError as e:
             r['fail'] = str(e)
-            bucket = {k: np.full(EDGE_WIDTH if k in EDGE_ARRAY_KEYS else 81, np.nan) for k in PER_BUCKET_KEYS}
+            bucket = {k: np.full(EDGE_WIDTH if k in EDGE_ARRAY_KEYS else N_CORE_BUCKETS, np.nan) for k in PER_BUCKET_KEYS}
         for k in PER_BUCKET_KEYS:
             pb[k].append(bucket[k])
         rows.append(r)

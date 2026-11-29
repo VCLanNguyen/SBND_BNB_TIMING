@@ -1,12 +1,10 @@
 """Fitting and data-loading helpers of the SBND RWM timing calibration.
 
-- Ntuple loader (`load_run_raw` / `load_raw_df`), time chunking (`build_fine_chunks`), bucket finding, period / intercept / σ fits
+- Entries of the ntuple (`load_entries`, `common/entries.py`), time chunking (`build_fine_chunks`), bucket finding, period / intercept / σ fits
 - Calibration CSV columns + `calibration_table`
 - Line / Gaussian models and the windowed fits: `common/fit_primitives.py` (shared with the RWM trace fits)
 """
 
-import os
-import uproot
 import numpy as np
 import pandas as pd
 
@@ -14,9 +12,9 @@ from scipy.optimize import curve_fit
 from scipy.stats import poisson
 
 import calibration_paths as paths
-from common.io import RWM_MAX_UINT64, TREE
+from common import entries
 from common.segments import chunk_mask
-from common.fit_primitives import (linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian, line_terms,
+from common.fit_primitives import (N_CORE_BUCKETS, linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian, line_terms,
                                      add_window_offset)
 
 # fit config
@@ -32,62 +30,10 @@ EDGE_KEYS = ('edge_index', 'edge_positions', 'edge_pos_err')
 SKEW_KEYS = ('sigma_l', 'sigma_l_err', 'sigma_r', 'sigma_r_err')   # asym fit to the stacked bunch (`fit_bunch_skew`)
 
 
-RAW_COLUMNS = ('run', 'subrun', 'event', 'slice_id', 'opflash_t0_ns', 'nu_tof_light_ns', 'nu_tof_charge_ns',
-               'opflash_t0_corrected_ns', 'frame_tdc_rwm_ns', 'frame_hlt_beam_gate_ns', 'tdc_rwm_ns',
-               'hlt_beam_gate_ns')   # branches of older ntuples
-SLICE_KEY = ['run', 'subrun', 'event', 'slice_id']
-
-CACHE_COLUMNS = RAW_COLUMNS + ('particle_prop_time_ns', 'nu_score', 'bfm_score', 'nu_vtx_x', 'nu_vtx_y', 'nu_vtx_z')
-
-
-def raw_cache_path(run):
-    """Lean-entry cache of the run's ntuple: `<OUT>/run<N>/<ntuple name>_lean.pkl` (output folder, so the input may be read-only)."""
-    name = os.path.basename(paths.RAW_TREE[run]).rsplit('.', 1)[0]
-    return f"{(paths.RUN1_SBND, paths.RUN2_SBND)[run - 1]}/{name}_lean.pkl"
-
-
-def load_run_raw(run, columns=RAW_COLUMNS, cache=True, **kw):
-    """`load_raw_df` of the run's ntuple (`paths.RAW_TREE`).
-    - `cache`: `load_raw_df` rows of `CACHE_COLUMNS` pickled once (`raw_cache_path`), read from there (~1 s vs ~15 s per run)
-      - rebuilt when older than the ntuple or missing a requested column; columns outside `CACHE_COLUMNS` or
-        extra `kw` → direct ntuple read
-    """
-    cols = list(dict.fromkeys(columns))
-    if not cache or kw or not set(cols) <= set(CACHE_COLUMNS):
-        return load_raw_df(paths.RAW_TREE[run], columns=cols, **kw)
-    p = raw_cache_path(run)
-    df = pd.read_pickle(p) if os.path.exists(p) and os.path.getmtime(p) > os.path.getmtime(paths.RAW_TREE[run]) else None
-    if df is None or not set(cols) <= set(df.columns):
-        df = load_raw_df(paths.RAW_TREE[run], columns=CACHE_COLUMNS)
-        df.to_pickle(p)
-    return df[cols + ['bunch_corrected', 'ts']]
-
-
-def load_raw_df(path, columns=RAW_COLUMNS, step_size='200 MB'):
-    """Load `timingCalibTree` into a per-entry df.
-    - Reads only `columns` (the ntuple tree has 71 branches), filtered per read step to keep memory low
-    - Keeps status 0 only (`corr_flash_status`: entry with a corrected flash); trees without the branch are not cut
-    - Drops rows with an invalid RWM: `tdc_rwm_ns` = 0 (gen2 default) or max uint64 (develop default)
-    - De-duplicates on (run, subrun, event, slice_id), first row kept
-    - Adds `bunch_corrected` (front-face corrected) and `ts` (from `tdc_rwm_ns`)
-    """
-    tree = uproot.open(path)[TREE]
-    has_status = 'corr_flash_status' in tree.keys()
-    extra = ['corr_flash_status'] if has_status else []
-    read = list(dict.fromkeys(list(columns) + extra))
-    parts = []
-    for df in tree.iterate(read, library='pd', step_size=step_size):
-        keep = (df['tdc_rwm_ns'] != 0) & (df['tdc_rwm_ns'] != RWM_MAX_UINT64)
-        if has_status:
-            keep &= df['corr_flash_status'] == 0
-        parts.append(df[keep])
-    df = pd.concat(parts)
-    df = df.drop(columns=[c for c in extra if c not in columns])
-    df = df.drop_duplicates(SLICE_KEY)
-
-    df['bunch_corrected'] = df['opflash_t0_corrected_ns'] - df['nu_tof_charge_ns']
-    df['ts'] = pd.to_datetime(df['tdc_rwm_ns'], unit='ns')
-    return df
+def load_entries(run):
+    """Entries of the run's ntuple for the calibration (`common.entries.load`, cache in `paths.ENTRIES`): entry key, flash time, ν time of flight,
+    RWM timestamp + `uncalib_time_ns` (time at the detector front face) and `ts` (event time)."""
+    return entries.load(paths.RAW_TREE[run], entries.KEY + entries.CALIB_COLS, paths.ENTRIES, run)
 
 
 def fit_edge_buckets(hist, centers, positions, line, H, window=8, poisson_weight=False,
@@ -126,7 +72,7 @@ def fit_edge_buckets(hist, centers, positions, line, H, window=8, poisson_weight
     return {k: [f[i] for f in found] for i, k in enumerate(EDGE_KEYS)}
 
 
-def _require_good_buckets(hist, centers, expected_n=81, min_bucket_counts=15, window=8):
+def _require_good_buckets(hist, centers, expected_n=N_CORE_BUCKETS, min_bucket_counts=15, window=8):
     """`expected_n` detected buckets, each >= `min_bucket_counts` entries, else ValueError.
     - Thin buckets fit falsely tight and wrong (3 counts: chi2/ndof ~0, position off by 112 ns)
     """
@@ -281,7 +227,7 @@ def gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
     return chi2 / ndof
 
 
-def _stacked_residual_histogram(data, positions, window_sigma=3, nbins=39, min_gap_frac=0.5, spill_period=None):
+def _stacked_residual_histogram(data, positions, nbins=39, min_gap_frac=0.5, spill_period=None):
     """Residual of each entry to its nearest bucket, histogrammed.
     - Entries kept: `spill_period=None` → first … last bucket position (outer halves of the outermost buckets dropped; step-4 H);
       `spill_period` = P → first − P/2 ≤ t < last + P/2, ties to the earlier bucket
@@ -337,7 +283,7 @@ def _stacked_background_H(data, xp, window_sigma=3, nbins=39, target_bin_width=1
     - Linear fit to the stacked-bunch bins outside the `window_sigma` core (flat cosmic rate)
     """
     obins_mid, ohist, oraw_counts, obin_width, xp, resid = \
-        _stacked_residual_histogram(data, xp, window_sigma, nbins)
+        _stacked_residual_histogram(data, xp, nbins)
 
     # locates the core only; window_sigma=None still needs an off-peak region
     oguess = [0, max(ohist), 0, 2]
@@ -350,8 +296,8 @@ def _stacked_background_H(data, xp, window_sigma=3, nbins=39, target_bin_width=1
                           sigma=np.sqrt(np.clip(y_bg, 1, None)), absolute_sigma=True)
     H_pooled = linear(0, *lpopt)
 
-    # pooled -> per bucket: 81 filled buckets, not len(xp)
-    return H_pooled * (target_bin_width / obin_width) / 81
+    # pooled -> per bucket: the filled buckets, not len(xp)
+    return H_pooled * (target_bin_width / obin_width) / N_CORE_BUCKETS
 
 
 def fit_bunch_sigma(data, positions, window_sigma=3, nbins=39, spill_period=None):
@@ -362,7 +308,7 @@ def fit_bunch_sigma(data, positions, window_sigma=3, nbins=39, spill_period=None
     """
     xp = np.sort(np.asarray(positions))
     obins_mid, ohist, oraw_counts, obin_width, xp, resid = \
-        _stacked_residual_histogram(data, xp, window_sigma, nbins, spill_period=spill_period)
+        _stacked_residual_histogram(data, xp, nbins, spill_period=spill_period)
 
     oguess = [0, max(ohist), 0, 2]
     opopt, opcov, omask = fit_gaussian_windowed(obins_mid, ohist, oraw_counts, oguess, window_sigma)
@@ -379,7 +325,7 @@ def fit_bunch_skew(data, positions, window_sigma=3, nbins=39, poisson_weight=Fal
     """
     try:
         obins_mid, ohist, oraw_counts, obin_width, xp, resid = \
-            _stacked_residual_histogram(data, positions, window_sigma, nbins, spill_period=spill_period)
+            _stacked_residual_histogram(data, positions, nbins, spill_period=spill_period)
         oguess = [0, max(ohist), 0, 2]
         opopt_sym, _, omask = fit_gaussian_windowed(obins_mid, ohist, oraw_counts, oguess, window_sigma,
                                                      poisson_weight=poisson_weight)
@@ -415,7 +361,7 @@ def build_fine_chunks(fine_base, df, target_entries, min_entries, weighted_perio
         bins = np.linspace(400, 2200, 1801)
         try:
             linearpopt, linearpcov, period_chi2ndof, xp_arr, peak_pos_err, background_H = \
-                peak_by_peak_gaussian_fit(chunk['bunch_corrected'], bins, weighted_period=weighted_period,
+                peak_by_peak_gaussian_fit(chunk['uncalib_time_ns'], bins, weighted_period=weighted_period,
                                           poisson_weight=poisson_weight)
         except Exception as e:
             return None, f'period fit: {e}'
@@ -424,16 +370,16 @@ def build_fine_chunks(fine_base, df, target_entries, min_entries, weighted_perio
         period_err = np.sqrt(np.diag(linearpcov)[0])
 
         # edge buckets: need only the period line + H; saved buckets = core + edges, all in the σ / skewness stack below
-        edge_hist, edge_centers = np.histogram(chunk['bunch_corrected'], bins)[0], (bins[:-1] + bins[1:]) / 2
+        edge_hist, edge_centers = np.histogram(chunk['uncalib_time_ns'], bins)[0], (bins[:-1] + bins[1:]) / 2
         edges = fit_edge_buckets(edge_hist, edge_centers, xp_arr, linearpopt, background_H, poisson_weight=poisson_weight)
         saved_pos = np.sort(np.concatenate([xp_arr, edges['edge_positions']]))
 
         try:
-            sigma, sigma_err, sigma_chi2ndof = fit_bunch_sigma(chunk['bunch_corrected'], saved_pos,
+            sigma, sigma_err, sigma_chi2ndof = fit_bunch_sigma(chunk['uncalib_time_ns'], saved_pos,
                                                                window_sigma=sigma_fit_window, spill_period=period)
         except Exception as e:
             return None, f'sigma fit: {e}'
-        skew = fit_bunch_skew(chunk['bunch_corrected'], saved_pos, window_sigma=sigma_fit_window,
+        skew = fit_bunch_skew(chunk['uncalib_time_ns'], saved_pos, window_sigma=sigma_fit_window,
                               poisson_weight=poisson_weight, spill_period=period)
 
         return {
@@ -554,8 +500,3 @@ def find_spotty_beam_gaps(raw_df, min_gap_minutes=10):
     } for i in d.index[mask]]
     return pd.DataFrame(rows, columns=['run', 'gap_start', 'gap_end', 'duration_min']
                         ).sort_values('gap_start').reset_index(drop=True)
-
-
-# --- fixed bucket frame across chunks: window offset + intercept ---
-
-

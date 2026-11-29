@@ -15,9 +15,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
-from bias_correction_fit import PLOT_VARS, VARS, WIN_N, bias_edges, bin_index, cells_eval, spec_of, x0_all, x0_bias, x0_cells
+from bias_correction_fit import WIN_N, bias_edges, bin_index, spec_of, x0_all, x0_bias, x0_cells
 from comparison import chi2_ndf, panel
-from common.bias_correction import folder
+from common.bias_correction import PLOT_VARS, VARS, cells_eval, folder
 from common.style import FULL, RC, DPI
 
 LAB = {'ax': '|Vertex $x$| [cm]', 'pp': '$\\log_{10}$ particle prop. time [ns]', 'ph': 'Photon prop. time [ns]', 'flash_wy': 'Flash width $y$ [cm]',

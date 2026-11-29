@@ -9,15 +9,15 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
 import ad_trace as at
-from ad_response import (SEG_NAMES, AD_TERMINATION, BIN_NS, N_BUCKETS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response,
-                         bunch_shape, bunch_rms)
+from ad_response import BIN_NS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response, bunch_shape, bunch_rms
 from extraction import TB_END_X, round_trip_fir, group_mask
-from common.segments import SEG_COLORS
+from common.ad_configs import AD_TERMINATION
+from common.fit_primitives import N_CORE_BUCKETS
+from common.segments import SEG_COLORS, seg_title
 from common.style import FULL, DPI
 
 FIT_COLOR = 'tab:orange'
 XLIM = (-10, 10)
-title = lambda k: f'Run {k[0]} {SEG_NAMES[k[1]]}'
 OMEGA = '$\\Omega$'
 cfg_label = lambda cfg: f"AD config {cfg} ({AD_TERMINATION[cfg].replace('Ω', OMEGA)})"
 GRP = [('Head', 'k')] + [(f'Group {m}', plt.cm.viridis(c)) for m, c in zip((1, 2, 3), (0.25, 0.55, 0.8))]
@@ -29,21 +29,21 @@ K_EX, RMS_WIN = 30, 6.0                       # Step 3: example bucket (Group 1)
 def finish(fig, out, name):
     for ax in fig.axes:
         ax.grid(alpha=0.3, lw=0.5)
-    fig.savefig(f'{out}/{name}', dpi=DPI)
+    fig.savefig(f'{out}/{name}', dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     print('saved', name)
 
 
 def bucket_profiles(w, g):
     """Per trace × bucket mean of the per-bucket histograms `w` on `g.x` (NaN where under half the bins have samples)."""
-    out = np.full((len(w['period']), N_BUCKETS, g.nb), np.nan)
+    out = np.full((len(w['period']), N_CORE_BUCKETS, g.nb), np.nan)
     for i, P in enumerate(w['period']):
         edges = np.arange(-P / 2, P / 2 + BIN_NS, BIN_NS)
         nb = len(edges) - 1
         xc = (edges[:-1] + edges[1:]) / 2
         cnt = w['N'][i, :, :nb].astype(float)
         y = w['S'][i, :, :nb] / np.maximum(cnt, 1)
-        for k in range(N_BUCKETS):
+        for k in range(N_CORE_BUCKETS):
             ok = cnt[k] > 0
             if ok.sum() > nb // 2:
                 out[i, k] = np.interp(g.x, xc[ok], y[k][ok])
@@ -186,7 +186,7 @@ def fig_step2(I, configs, examples, out, name, top_ylim=(-0.44, 0.19), b80=((1.5
         for w_, c_, lab in ((W[k], C_Y, 'Before: $Y$ centred on $x_{0,k}$ fitted on $Y$'), (WB[k], C_FIT, 'After: $D$ centred on $x_{0,k}$ refitted on $D$')):
             y = np.nanmean(bucket_profiles(w_, G_) / w_['amp_med'][:, None, None], (0, 1))
             ax.plot(G_.x, y, color=c_, lw=1.0 if c_ == C_FIT else 1.6, label=lab)
-        ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.6), xlabel='$r = t - x_{0,k}$ [ns]', title=f'{title(k)}: stacked buckets')
+        ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.6), xlabel='$r = t - x_{0,k}$ [ns]', title=f'{seg_title(*k)}: stacked buckets')
         for ax, loc in zip(axes[:, col], ('lower left', 'lower left', 'lower right', 'upper left')):
             ax.axhline(0, color='0.5', lw=0.6)
             ax.legend(loc=loc)
@@ -206,12 +206,12 @@ def fig_step3(I, configs, examples, out, name):
         xs, sp, ref = bucket_shapes(WB[k], P)
         win = np.abs(xs) < RMS_WIN
         rms = np.sqrt(np.nanmean((sp[K_EX] - ref)[win] ** 2))
-        print(f'Step 3 {title(k)}: shape RMS of bucket {K_EX} {rms:.3f}')
+        print(f'Step 3 {seg_title(*k)}: shape RMS of bucket {K_EX} {rms:.3f}')
         ax = fig.add_subplot(gs[0, col])
         ax.plot(xs, ref, color='k', lw=1.0, label='Head (mean of buckets 5–19)')
         ax.plot(xs, sp[K_EX], color=SEG_COLORS[k[1]], lw=1.0, label=f'Bucket {K_EX}')
         ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.35), ylabel='Amplitude [a.u.]' if col == 0 else None,
-               title=f'{cfg_label(cfg)}\n{title(k)}: shape RMS of bucket {K_EX}')
+               title=f'{cfg_label(cfg)}\n{seg_title(*k)}: shape RMS of bucket {K_EX}')
         ax.tick_params(labelbottom=False)
         ax.legend(loc='upper left')
         ax2 = fig.add_subplot(gs[1, col], sharex=ax)
@@ -222,8 +222,8 @@ def fig_step3(I, configs, examples, out, name):
         ax2.legend(loc='upper left')
         ax = fig.add_subplot(gs[2, col])
         for kk in I['PKEYS'][cfg]:
-            ax.plot(np.arange(N_BUCKETS), shape_rms(W[kk], P), color=SEG_COLORS[kk[1]], ls='--', lw=0.8)
-            ax.plot(np.arange(N_BUCKETS), shape_rms(WB[kk], P), color=SEG_COLORS[kk[1]], lw=1.2, label=title(kk))
+            ax.plot(np.arange(N_CORE_BUCKETS), shape_rms(W[kk], P), color=SEG_COLORS[kk[1]], ls='--', lw=0.8)
+            ax.plot(np.arange(N_CORE_BUCKETS), shape_rms(WB[kk], P), color=SEG_COLORS[kk[1]], lw=1.2, label=seg_title(*kk))
         for b_ in (20.5, 41.5, 62.5):
             ax.axvline(b_, color='0.4', ls=':', lw=1)
         for m, (lab, _) in enumerate(GRP):
@@ -244,7 +244,7 @@ def fig_step3(I, configs, examples, out, name):
             if m:
                 ax2.plot(d['grid'].x, Yn[m] - Yn[0], color=c_, lw=1.0)
         ax2.axhline(0, color='0.5', lw=0.6)
-        ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.75), ylabel='Amplitude [a.u.]' if col == 0 else None, title=f'{title(k)}: stacked groups $D_m$')
+        ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.75), ylabel='Amplitude [a.u.]' if col == 0 else None, title=f'{seg_title(*k)}: stacked groups $D_m$')
         ax.tick_params(labelbottom=False)
         ax.legend(loc='upper left')
         ax2.set(ylim=(-0.12, 0.18), xlabel='$r = t - x_{0,k}$ [ns]', ylabel='Group $-$ head' if col == 0 else None)
@@ -320,7 +320,7 @@ def fig_step4_buildup(I, configs, examples, out, name):
             ax.plot(x, y + o, color=C_PART[n], lw=1.0)
             ax.text(13.8, o + 0.3, LAB[n] + (' = $R_\\mathrm{AD}$' if i_ == nc else ''), color=C_PART[n], ha='right', va='bottom', fontsize=7,
                     bbox=dict(fc='w', ec='none', pad=0.5))
-        ax.set(xlim=(-6, 14), ylim=YR[cfg], yticks=[], xlabel='Lag [ns]', title=f'{cfg_label(cfg)}: {title(kx)}',
+        ax.set(xlim=(-6, 14), ylim=YR[cfg], yticks=[], xlabel='Lag [ns]', title=f'{cfg_label(cfg)}: {seg_title(*kx)}',
                ylabel='Amplitude [a.u.] (offset)' if col == 0 else None)
     finish(fig, out, name)
 
@@ -352,12 +352,12 @@ def fig_step5(I, keys, out, name):
         hi = min(g['wA'][1] - g['grp'][0][0] for g in f['fg'])
         chi, ndof = sum(g['chi2'] for g in f['fg']), sum(g['ndof'] for g in f['fg'])
         inw = (x >= lo) & (x <= hi) & (M > 0.1 * pk)
-        print(f'Step 5 {title(k)}: chi2/ndof {chi:.0f}/{ndof:.0f}, stacked/model in window (model > 10 % of peak) '
+        print(f'Step 5 {seg_title(*k)}: chi2/ndof {chi:.0f}/{ndof:.0f}, stacked/model in window (model > 10 % of peak) '
               f'{np.min(Y[inw] / M[inw]):.3f}-{np.max(Y[inw] / M[inw]):.3f}, median |pull| in window {np.median(np.abs((Y - M) / E)[inw]):.1f}')
         ax = axes[r0, j]
         ax.errorbar(x, Y / pk, E / pk, fmt='.', ms=2, color='k', label='Stacked groups $D_m$')
         ax.plot(x, M / pk, color=FIT_COLOR, lw=1.2, label=f'Model $M_m$: $\\chi^2$/ndof = {chi:.0f}/{ndof:.0f}')
-        ax.set(ylim=(-0.1, 1.6), title=title(k))
+        ax.set(ylim=(-0.1, 1.6), title=seg_title(*k))
         ax.legend(loc='upper left')
         axes[r0 + 1, j].errorbar(x, Y / M, E / np.abs(M), fmt='.', ms=2, color='k')
         axes[r0 + 1, j].axhline(1, color='0.5', lw=0.6)
@@ -381,7 +381,7 @@ def fig_step5_illustration(I, k, out, name='ad_step5_illustration.png', m0=0):
     d, g = CTX['DSF'][k], CTX['DSF'][k]['grid']
     ff = I['FIT'][k]['fg'][m0]
     x0f = ff['grp'][0][0]
-    bm = bunch_shape(g, 0.0, ff['p'], 'agg2')
+    bm = bunch_shape(g, 0.0, ff['p'])
     lagR, R = lagsort(g, CTX['KF'][k][m0], -6)
     bR = g.conv(bm, CTX['KF'][k][m0])
     pk = lambda y: y / np.nanmax(y)
@@ -412,7 +412,7 @@ def fig_step5_illustration(I, k, out, name='ad_step5_illustration.png', m0=0):
         ax = fig.add_subplot(gs[0, 2 * c + 1])
         ax.axis('off')
         ax.text(0.5, 0.5, op, ha='center', va='center', fontsize=12, transform=ax.transAxes)
-    fig.savefig(f'{out}/{name}', dpi=DPI)
+    fig.savefig(f'{out}/{name}', dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     print('saved', name)
 
@@ -426,7 +426,7 @@ def fig_step6(I, keys, out, name):
         G = Grid(I['CTX']['DSF'][k]['grid'].P)
         x0s = np.array([fg['grp'][0][0] for fg in f['fg']])
         xb = (wt * x0s).sum() / wt.sum()
-        comp = [w * (lambda q: q / q.sum())(bunch_shape(G, x0 - xb, fg['p'], 'agg2')) for w, x0, fg in zip(wt, x0s, f['fg'])]
+        comp = [w * (lambda q: q / q.sum())(bunch_shape(G, x0 - xb, fg['p'])) for w, x0, fg in zip(wt, x0s, f['fg'])]
         xm = G.tf - G.tf[np.argmax(f['mix_ad']['ff'])]
         fw = f['mix']
         pk_ = fw['ff'].max()
@@ -436,9 +436,9 @@ def fig_step6(I, keys, out, name):
         if f['s2']:
             ax.plot(xm, f['mix_ad']['ff'] / pk_, color='0.6', lw=1.2, label='Sum before 1 M$\\Omega$ width')
         ax.plot(fw['tt'], fw['ff'] / pk_, color=SEG_COLORS[k[1]], lw=1.6, label=f"$b$: RMS {fw['rms']:.3f} ns")
-        print(f"Step 6 {title(k)}: w = {np.round(wt, 2)}, group RMS = {[round(float(bunch_rms(fg['p'])), 3) for fg in f['fg']]}, "
+        print(f"Step 6 {seg_title(*k)}: w = {np.round(wt, 2)}, group RMS = {[round(float(bunch_rms(fg['p'])), 3) for fg in f['fg']]}, "
               f"b RMS {fw['rms']:.3f}, s2 {f['s2']}")
-        ax.set(ylim=(0, 1.25), xlim=(-5, 12), title=title(k), xlabel='Time from the mode of $b$ [ns]')
+        ax.set(ylim=(0, 1.25), xlim=(-5, 12), title=seg_title(*k), xlabel='Time from the mode of $b$ [ns]')
         ax.legend(loc='upper right')
     for r_ in range(nr):
         axes[r_, 0].set_ylabel('Amplitude [a.u.]')

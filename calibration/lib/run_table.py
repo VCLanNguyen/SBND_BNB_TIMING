@@ -21,6 +21,7 @@ def build_run_table(df):
 
 # --- Run grouping ---
 def grab_combined_run(df, combined_run):
+    """Run-table rows (`build_run_table`) of the runs `combined_run` → one row: run list, first start, last end, duration, summed entries."""
     thisdf = pd.DataFrame()
     for run in combined_run:
         maskeddf = df[df['run']==run]

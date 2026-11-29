@@ -28,31 +28,32 @@ data_mc/
 
 Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calibration CSVs (`config.CALIB_CSV`, from `calibration/`), true bucket b and its error variants (`config.TRUE_BUCKET`, `config.TRUE_BUCKET_VARIANTS`, from `true_bucket/`), run order, time and memory.
 
-- The calibration is applied with the Sec. 6 code (`calibration/lib`: `load_raw_df`, `apply_to_tree`), added to the path by `common.section_libs` (from `common.samples`)
+- The calibration is applied with the Sec. 6 code (`calibration/lib` `apply_to_tree`, added to the path by `common.section_libs` from `common.samples`) on the ntuple entry cache shared by every section (`common/entries.py`, `OUT_DIR/entries/`)
+- Data period P per segment = median `period` of all its fitted chunks (`samples.segment_period`); the P stored with b (`true_bucket_density.npz`, chunks with AD traces) is not used here
 - The MC ntuple has no `gen2vtx`: t_b uses z_true / c for the flight to the TPC front face (tech note Step M2)
 - `KEY` in the Setup of `prepare_data_mc.ipynb` = segment of the step figures (tech note: Run 2 Narrow)
 - Outputs go to `OUT_DIR/data_mc/`:
 
 | Notebook | Writes |
 |---|---|
-| `bias_correction` | `run{1,2}/data_entries.pkl` (+ `.json` stamp; the data entry cache, first built by whichever notebook reads the data first), `bias_correction/{data,mc}_{blocks,offsets}.csv` (+ `inputs.json` stamp), `bias_correction/variables.npz`, `figures/slice_corr_*.png` |
+| `bias_correction` | `run{1,2}/data_entries.pkl` (+ `.json` stamp; the applied calibration, first built by whichever notebook reads the data first), `bias_correction/{data,mc}_{blocks,offsets}.csv` (+ `{data,mc}_inputs.json` stamps), `bias_correction/variables.npz`, `figures/slice_corr_*.png` |
 | `prepare_data_mc` | `figures/results_mc_build_*.png`, `figures/results_data_mc_run{1,2}.png` |
 | `comparison_corrected` | `figures/results_data_mc_corr_run{1,2}.png` |
 
 ## Outputs
 
-- `data_entries.pkl` (per run): every ntuple entry with a corrected flash and a good RWM timestamp
+- `common.samples.data_entries(run)`: every ntuple entry with a corrected flash and a good RWM timestamp; the applied calibration is cached in `run{1,2}/data_entries.pkl`, the ntuple columns come from the entry cache
 
 | Column | Meaning |
 |---|---|
 | `run`, `subrun`, `event`, `slice_id` | entry key |
-| `calib_chunk`, `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` | applied calibration (`calibration/lib` `apply_to_tree`; `calib_chunk` = row of its fitted chunks) |
+| `calib_chunk`, `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` | applied calibration (`calibration/lib` `apply_to_tree`, as `calibration/apply_calibration.ipynb`; `calib_chunk` = CSV row) |
 | `segment`, `bucket_index` | CSV segment of the chunk; `calib_bucket` − `window_offset` (core buckets 0 … 80, edge −2, −1 / 81, 82) |
-| `nu_score`, `bfm_score`, `nu_vtx_x`, `nu_vtx_y`, `nu_vtx_z` | preselection variables, joined by the entry key |
-| `particle_prop_time_ns`, `photon_prop_time_ns`, `bfm_*`, `flash_tpc` | bias correction variables (`common.samples.CORR_COLS`), joined by the entry key |
-| `bfm_charge_center_y`, `bfm_charge_center_z`, `bfm_charge_width_y`, `bfm_charge_width_z`, `bfm_chi2` | distributions only, not in the correction (`common.samples.PLOT_COLS`), joined by the entry key |
+| `nu_score`, `bfm_score`, `nu_vtx_x`, `nu_vtx_y`, `nu_vtx_z` | preselection variables (`common.entries.PRESEL_COLS`) |
+| `particle_prop_time_ns`, `photon_prop_time_ns`, `bfm_*`, `flash_tpc` | bias correction variables (`common.entries.CORR_COLS`) |
+| `bfm_charge_center_y`, `bfm_charge_center_z`, `bfm_charge_width_y`, `bfm_charge_width_z`, `bfm_chi2` | distributions only, not in the correction (`common.entries.PLOT_COLS`) |
 
-- Rebuilt when the calibration CSV md5, the ntuple modification time or the columns change (`data_entries.json`)
+- `data_entries.pkl` rebuilt when the calibration CSV md5 or the ntuple changes (`data_entries.json`); the entry cache when the ntuple or `common.entries.COLUMNS` changes (`entries.json`)
 - `figures/results_mc_build_<step>.png`: `m2`, `m3`, `u1`, `c1_data`, `c1_mc`, `c2`
 - `figures/results_data_mc_run{1,2}.png`: σ and σR − σL per time chunk by segment (top), data vs MC per segment (bottom): MC stat. (grey), MC error from the true bucket b (segment colour; hatched in the ratio), χ² with the statistical errors only
 - `bias_correction/{data,mc}_blocks.csv`: cells of the bias correction, one row per cell
@@ -65,7 +66,7 @@ Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calib
 | `uc`, `vc`, `x0`, `n` | cell centre in u, v; shift [ns]; slices |
 
 - `bias_correction/{data,mc}_offsets.csv`: offset per segment (`run|seg`, MC `all`) and flash TPC (`grp`) [ns]; shift of a slice = Σ blocks + offset (`common.bias_correction.shift`)
-- `bias_correction/inputs.json`: the inputs the correction was fitted on (calibration CSV md5, ntuple and MC ntuple path + modification time); `common.bias_correction.read` raises when they differ from the current ones (rerun `bias_correction.ipynb`)
+- `bias_correction/{data,mc}_inputs.json`: the inputs each correction was fitted on (calibration CSV md5, ntuple and MC ntuple path + modification time), written after its CSVs; `common.bias_correction.read` raises when they differ from the current ones (or are missing) (rerun `bias_correction.ipynb`)
 - `bias_correction/variables.npz`: per-slice values of every variable (`data|<v>`, `mc|<v>`; `bias_correction_fit.VARS` + `PLOT_VARS`), written by § 3; `bias_figures.variables_cache()` reads it to redraw the variables figures without § 2
 - `figures/slice_corr_*.png`: x0 bias (`x0_bias`), x0 bias per variable before / after (`x0_data_mc_{before,after}`), slice time before / after (`before_after`), variables (`data_mc_{tpc,tpc_charge,pds,combined}`), blocks (`block<NN>_<u>[_<v>]`)
 - `figures/results_data_mc_corr_run{1,2}.png`: as `results_data_mc_run{1,2}.png`, with the bias correction

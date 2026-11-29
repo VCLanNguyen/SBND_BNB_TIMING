@@ -15,15 +15,17 @@ from scipy.special import gamma
 
 import paths
 import ad_trace as at
-from common.ad_configs import AD_CLIPPED, AD_CONFIGS
+from common.ad_configs import AD_CLIPPED, AD_CONFIGS, ad_config
+from common.fit_primitives import N_CORE_BUCKETS
+from common.segments import SEGMENTS
 from extraction_inputs import select_chunks
-from ad_response import (AD_B_TIE, BIN_NS, N_BUCKETS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, ad_config, rt_group, trace_profiles,
+from ad_response import (AD_B_TIE, BIN_NS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, rt_group, trace_profiles,
                          Grid, bunch_shape, bunch_rms, ad_groups, ad_kernels_configs, ad_fit_fwd, ad_window,
-                         AD_FWD_N, SEGMENTS, BL, ECHOES, AD_BOOT, AD_H1M, AD_H1M_HANDLE, AD_H1M_TAU_VAR, AD_H1M_NECHO_VAR,
+                         AD_FWD_N, BL, ECHOES, AD_BOOT, AD_H1M, AD_H1M_HANDLE, AD_H1M_TAU_VAR, AD_H1M_NECHO_VAR,
                          AD_TAPS_PROC, AD_B_MIN, fit_ad_taps, fit_ad_h1m, h1m_instrument, bunch_side_rms, resampler,
                          AD_B_COND, AD_B_S2_CONFIGS, AD_TAPS_SHARE, AD_SCOPE_FORM, TAP_LAM, TAP_MU, TAP_SETS, RC_TAU, PAR, fit_ad_taps_3b, SUB)
 
-TB_HEAD_FIRST = 6                                   # first bucket of the head group, 1-based (6 = bucket k = 5): k = 0-4 = bucket-filling ramp after the notch
+TB_HEAD_FIRST = 5                                   # first bucket k of the head group (k = 0 … 80): k = 0-4 = bucket-filling ramp after the notch
 TB_RT_TAU = np.arange(-3.0, 15.0 + 1e-9, BIN_NS)    # round-trip FIR lags [ns] after 21 P − 1.5 (< P: no aliasing with the next bunch)
 TB_END_X = np.arange(-40.0, 130.0, BIN_NS)              # end-of-spill window [ns from the last core bunch]
 TB_SHORT_T = (14.0, 20.0)                           # short-reflection delay scan [ns]
@@ -42,8 +44,8 @@ TB_RIPPLE_DONORS = 6                                          # ripple closure: 
 
 def group_mask(P, m):
     """Buckets of round-trip group m (`rt_group`) without `AD_SKIP_BUCKETS`; group 0 = the head (from `TB_HEAD_FIRST`)."""
-    msk = (rt_group(P) == m) & ~np.isin(np.arange(N_BUCKETS), AD_SKIP_BUCKETS)
-    return msk & (np.arange(N_BUCKETS) >= TB_HEAD_FIRST - 1) if m == 0 else msk
+    msk = (rt_group(P) == m) & ~np.isin(np.arange(N_CORE_BUCKETS), AD_SKIP_BUCKETS)
+    return msk & (np.arange(N_CORE_BUCKETS) >= TB_HEAD_FIRST) if m == 0 else msk
 
 
 def _bucket_histograms(t, s, pos, P, valid):
@@ -57,8 +59,8 @@ def _bucket_histograms(t, s, pos, P, valid):
     bi[(tt - pos[near]) == edges[-1]] = len(edges) - 2
     ok = (bi >= 0) & (bi < len(edges) - 1)
     flat = near[ok] * OV_BINS + bi[ok]
-    return (np.bincount(flat, yy[ok], N_BUCKETS * OV_BINS).reshape(N_BUCKETS, OV_BINS).astype(np.float32),
-            np.bincount(flat, minlength=N_BUCKETS * OV_BINS).reshape(N_BUCKETS, OV_BINS).astype(np.uint8))
+    return (np.bincount(flat, yy[ok], N_CORE_BUCKETS * OV_BINS).reshape(N_CORE_BUCKETS, OV_BINS).astype(np.float32),
+            np.bincount(flat, minlength=N_CORE_BUCKETS * OV_BINS).reshape(N_CORE_BUCKETS, OV_BINS).astype(np.uint8))
 
 
 def _traces(run):
@@ -271,7 +273,7 @@ def _mix_moments(t, f):
 def _mix_on_grid(G, mix):
     # mixture density `mix` (normalised) on `G.tf` → tt (recentred on the mode), moments, agg2 refit with a free location
     tt = G.tf - G.tf[np.argmax(mix)]
-    shf = lambda q: (lambda d: d / d.sum())(bunch_shape(G, q[4], dict(sl=q[0], sr=q[1], bl=q[2], br=q[3]), 'agg2'))
+    shf = lambda q: (lambda d: d / d.sum())(bunch_shape(G, q[4], dict(sl=q[0], sr=q[1], bl=q[2], br=q[3])))
     qf = least_squares(lambda q: (shf(q) - mix) * 1e3, [1.2, 1.2, 2.2, 2.2, G.tf[np.argmax(mix)]], bounds=([.2, .2, AD_B_MIN, AD_B_MIN, -6], [5, 5, 6, 6, 6]), x_scale='jac').x
     agg = dict(sl=qf[0], sr=qf[1], bl=qf[2], br=qf[3])
     return dict(tt=tt, ff=mix, rms=bunch_rms(dict(tt=tt, ff=mix)), agg2=agg, rms_agg2=bunch_rms(agg), **_mix_moments(tt, mix))
@@ -295,12 +297,12 @@ def group_mixture(P, ps, wt, x0s=None):
     G = Grid(P)
     if x0s is not None:      # x₀ frame: each group's b where the fit placed it in the stacking frame (mean offset removed), recentred on the mixture mode; agg2 refit with a free location
         w = np.asarray(wt, float); xb = float(np.sum(w * np.asarray(x0s)) / w.sum())
-        mix = sum(wi * (lambda d: d / d.sum())(bunch_shape(G, x - xb, p, 'agg2')) for wi, x, p in zip(w, x0s, ps))
+        mix = sum(wi * (lambda d: d / d.sum())(bunch_shape(G, x - xb, p)) for wi, x, p in zip(w, x0s, ps))
         mix = mix / mix.sum()
         return _mix_on_grid(G, mix)
-    dens = [bunch_shape(G, 0.0, p, 'agg2') for p in ps]
+    dens = [bunch_shape(G, 0.0, p) for p in ps]
     mix = sum(w * d / d.sum() for w, d in zip(wt, dens))
-    shape = lambda q: bunch_shape(G, 0.0, dict(sl=q[0], sr=q[1], bl=q[2], br=q[2] if AD_B_TIE else q[3]), 'agg2')
+    shape = lambda q: bunch_shape(G, 0.0, dict(sl=q[0], sr=q[1], bl=q[2], br=q[2] if AD_B_TIE else q[3]))
     q0, lo, hi = [ps[0]['sl'], ps[0]['sr'], ps[0]['bl']], [0.2, 0.2, 1.0], [5, 5, 6]
     if not AD_B_TIE:
         q0, lo, hi = q0 + [ps[0]['br']], lo + [1.0], hi + [6]
@@ -389,7 +391,7 @@ def ad_fit_cond(d, K, cond, starts, n=AD_FWD_N):
         return ps, x0, gp[:, 2]
 
     def model(i, p, x, a):
-        return a * g.nb * g.rebin(np.real(np.fft.ifft(np.fft.fft(bunch_shape(g, x, p, 'agg2')) * FK[i])))
+        return a * g.nb * g.rebin(np.real(np.fft.ifft(np.fft.fft(bunch_shape(g, x, p)) * FK[i])))
 
     def resid(q):
         ps, x0, A = unpack(q)
@@ -413,6 +415,8 @@ def ad_fit_cond(d, K, cond, starts, n=AD_FWD_N):
         first = r if first is None else first
         if best is None or (r.fun ** 2).sum() < (best.fun ** 2).sum() - 1e-6:
             best = r
+    if best is None:
+        raise RuntimeError('ad_fit_cond: every start failed (bounds)')
     ps, x0, A = unpack(best.x)
     M = np.array([model(i, ps[i], x0[i], A[i]) for i in range(nbk)])
     shp = np.r_[np.arange(nsh), nsh + 3 * np.arange(nbk)]      # ρ, βL, βR (shared or per group), σR per group
@@ -481,7 +485,7 @@ def ad_taps_cond(head, keys, rt, cond=AD_B_COND, lam=TAP_LAM, mu=TAP_MU, scope=A
     def b_fit(d, K, n):
         return dict(p=ad_cond_fits(d, K, [ad_fit_fwd(d, K, n)], c, n, n_start=3)[0]['p'])
 
-    return fit_ad_taps_3b(head, [k for k in keys if str(head[k]['grp_config'][0]) in AD_TAPS_SHARE], rt, lam, mu, scope, echoes, RC_TAU, AD_TAPS_SHARE, None, b_fit=b_fit)
+    return fit_ad_taps_3b(head, [k for k in keys if str(head[k]['grp_config'][0]) in AD_TAPS_SHARE], rt, lam, mu, scope, echoes, RC_TAU, AD_TAPS_SHARE, b_fit=b_fit)
 
 
 def tb_context(data, wb, keys=None, fitted=None):
@@ -536,7 +540,7 @@ def floored(d, f):
 def mean_offsets(P, ps):
     """Per group b `ps` (agg2, mode at 0): −mean on `Grid(P)` → `group_mixture` x0s that place every group's mean at 0 ('alignment' variant of the errors)."""
     G = Grid(P)
-    return [-float(G.tf @ (lambda q: q / q.sum())(bunch_shape(G, 0.0, p, 'agg2'))) for p in ps]
+    return [-float(G.tf @ (lambda q: q / q.sum())(bunch_shape(G, 0.0, p))) for p in ps]
 
 
 def tb_fits(ctx, k, K=None, d=None, wt=None, n=AD_FWD_N, q0=None, cond=AD_B_COND, s2=None, floor=0.0, align='x0'):
@@ -626,7 +630,7 @@ def with_s2(ctx, fits, boot_pre, s2):
 
 # ---------------- s² tune (AD config 2.1 width) ----------------
 def s2_moments(x, y, W):
-    # windowed moments ±W about the iterated centroid → dict(var, LmR, m3, m4, n)
+    # windowed moments ±W about the iterated centroid → dict(var, LmR, m4, n)
     c = x[np.argmax(y)]
     for _ in range(40):
         m = np.abs(x - c) <= W

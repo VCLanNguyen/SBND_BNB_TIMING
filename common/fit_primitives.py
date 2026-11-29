@@ -2,11 +2,14 @@
 
 - Line and Gaussian models, bucket finding on a histogram or trace (`find_dynamic_buckets`), windowed Gaussian and asymmetric Gaussian fits
 - Period line terms (`line_terms`), the bucket-0 unwrap (`unwrap_bucket0`) and the fixed bucket frame over time chunks / traces (`add_window_offset`)
+- `N_CORE_BUCKETS`: filled (core) buckets per spill, k = 0 … 80 (84 RF buckets, 3 empty for the notch)
 """
 import numpy as np
 import pandas as pd
 from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
+
+N_CORE_BUCKETS = 81                 # core buckets per spill (SBND data, RWM traces)
 
 
 def linear(x, m, b):
@@ -23,7 +26,7 @@ def asymmetric_gaussian(x, H, a, x0, sigma_left, sigma_right):
     return H + a * np.exp(-(x - x0) ** 2 / (2 * sigma ** 2))
 
 
-def find_dynamic_buckets(hist, centers, expected_n=81, min_distance=9, window=8):
+def find_dynamic_buckets(hist, centers, expected_n=N_CORE_BUCKETS, min_distance=9, window=8):
     """Find `expected_n` evenly spaced buckets in `hist`.
     - Height-cut search over loosening steps; median spacing merges double detections
     - Exactly `expected_n` found is kept only if evenly spaced (`_regular_spacing`), else the comb decides

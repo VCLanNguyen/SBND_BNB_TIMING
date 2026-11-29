@@ -2,17 +2,17 @@
 and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/lib/bias_correction_fit.py`.
 
 - Variables: `values` (ntuple columns `RAW` → the correction variables, log₁₀ where `LOG`)
-- `folder`: `samples.OUT/bias_correction`; `read`: the correction CSVs, checked against `input_stamp` (the inputs they were fitted on); `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
+- `folder`: `samples.OUT/bias_correction`; `read`: the correction CSVs, checked against their stamp `stamp_path` (`input_stamp`: the inputs they were fitted on);
+  `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
 - `data_rows`: the data slices of one segment (preselected, 81 core buckets)
 """
-import json
 import os
 
 import numpy as np
 import pandas as pd
 
 from common import samples
-from common.io import md5
+from common.io import NO_VALUE, md5, stamp_matches
 from common.samples import c1_fit, c2_fold, data_core, preselection, segment_number
 
 RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_x', 'y': 'nu_vtx_y', 'z': 'nu_vtx_z',
@@ -22,7 +22,7 @@ RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_
 RAW_PLOT = {'cy': 'bfm_charge_center_y', 'cz': 'bfm_charge_center_z', 'cwy': 'bfm_charge_width_y', 'cwz': 'bfm_charge_width_z',
             'score': 'bfm_score', 'chi2': 'bfm_chi2'}   # distributions only
 
-SENTINEL, PP_SENTINEL = -9000.0, 1e6        # value ≤ SENTINEL, or propagation time ≥ PP_SENTINEL = missing
+PP_MISSING = 1e6                            # propagation time ≥ this = missing (as a value ≤ `common.io.NO_VALUE`)
 
 VARS = ('ax', 'pp', 'ph', 'flash_wy', 'flash_wz', 'y', 'flash_y', 'z', 'flash_z', 'dz', 'pe', 'q', 'pe_q', 'acx', 'cwx')   # correction variables
 
@@ -30,12 +30,14 @@ PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC 
 
 LOG = {'pp', 'pe', 'q', 'pe_q'}             # used as log₁₀
 
-STAMP = 'inputs.json'                       # in `folder()`: the inputs of the fitted correction (`input_stamp`), written with the CSVs
-
-
 def folder():
     """Output folder of the correction CSVs (`samples.OUT/bias_correction`)."""
     return f'{samples.OUT}/bias_correction'
+
+
+def stamp_path(name):
+    """Input stamp of the correction `name` ('data', 'mc'): `folder()/<name>_inputs.json` (`input_stamp`), written after its CSVs."""
+    return f'{folder()}/{name}_inputs.json'
 
 
 def input_stamp():
@@ -51,7 +53,7 @@ def values(df, plot=False):
     r = {}
     for k, c in (RAW | RAW_PLOT if plot else RAW).items():
         a = df[c].values.astype(float)
-        r[k] = np.where(np.isfinite(a) & (a > SENTINEL) & ((a < PP_SENTINEL) if k in ('pp', 'ph') else True), a, np.nan)
+        r[k] = np.where(np.isfinite(a) & (a > NO_VALUE) & ((a < PP_MISSING) if k in ('pp', 'ph') else True), a, np.nan)
     r['ax'], r['dz'], r['acx'] = np.abs(r['x']), r['flash_z'] - r['z'], np.abs(r['cx'])
     r['pe_q'] = np.where(r['q'] > 0, r['pe'] / np.where(r['q'] > 0, r['q'], 1.0), np.nan)
     out = {}
@@ -105,9 +107,8 @@ def shift(tab, off, V, grp, seg):
 def read(name):
     """(cells, offsets) written by `write`; raises if they were fitted on other inputs than the current `samples.set_paths` ones."""
     d = folder()
-    with open(f'{d}/{STAMP}') as fh:
-        if json.load(fh) != json.loads(json.dumps(input_stamp())):
-            raise RuntimeError(f'{d}: bias correction fitted on other inputs (calibration CSV or ntuples changed) -- rerun data_mc/bias_correction.ipynb')
+    if not stamp_matches(stamp_path(name), input_stamp()):
+        raise RuntimeError(f'{d}: {name} bias correction missing or fitted on other inputs (calibration CSV or ntuples changed) -- rerun data_mc/bias_correction.ipynb')
     return pd.read_csv(f'{d}/{name}_blocks.csv', keep_default_na=False), pd.read_csv(f'{d}/{name}_offsets.csv', keep_default_na=False)
 
 

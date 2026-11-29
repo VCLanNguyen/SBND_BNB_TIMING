@@ -72,7 +72,7 @@ def mask(df, test):
 
 def assign_segments(db, ev):
     """Segment columns on a table of fitted chunks `db`, in place; `ev` = run registry module (figures).
-    - `seg`: `ev.stack_segment` name, None if not segmented; `unsegmented`: own beam state (`ev.NO_SEGMENT_WINDOWS`)
+    - `seg`: `ev.stack_segment` name, None if not segmented; `unsegmented`: own beam state (`ev.is_unsegmented`)
     - Asserts no other chunk straddles a segment boundary
     """
     db['seg'] = [ev.stack_segment(s, e) for s, e in zip(db['start'], db['end'])]

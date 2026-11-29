@@ -1,7 +1,8 @@
 """Run 1 registry: beam-condition timestamps, hard chunk boundaries, bad runs, stacking segments and chunk labels.
 
 - Used by `calibration/calibration.ipynb` (`ev1`): `FINE_SPLITS`, `BAD_RUNS`, `chunk_labels`; Run 2: `event_timestamps_run2.py`
-- Timestamps in chronological order, numbered t05, t06, ...; letter suffixes (t07a) keep the order; `[SPLIT]` = listed in `FINE_SPLITS`
+- Timestamps numbered by beam event (t05, t06, ...; letter suffixes such as t07a = steps of one event); `[SPLIT]` = listed in `FINE_SPLITS`
+- Comments say what changes at each time; values measured on the calibration (σ, width) are in its CSV, not repeated here
 - Split time = first entry after the change, truncated to whole seconds (`ts < split` goes before)
 - All times UTC; ELOG / DAQ-log / ECL beam-checklist times (US Central) converted
 - Sources: SBND ntuple (bunch position / width per chunk), AD RWM traces, AD ELOG, SBND ECL beam checklist, DAQ run log
@@ -19,13 +20,13 @@ t06_downtime_mar20_end = datetime(2025, 3, 21, 1, 41, 56)     # run 18340 start 
 t06a_beam_return_min = datetime(2025, 3, 21, 1, 41, 56)       # beam back after the shutdown, "expect higher intensity" (checklist); not segmented
 t06a_beam_return_max = datetime(2025, 3, 22, 15, 15, 15)      # first entry after the 14:10 → 15:15 beam gap
 
-t07_rotation_ramp_end = datetime(2025, 4, 3, 20, 0, 0)    # [SPLIT] run 18388 -- bunch rotation commissioning: width step (AD σ 1.83-2.11 → 2.06-2.34); before → during
-t07a_rotation_settled = datetime(2025, 4, 7, 21, 1, 34)   # [SPLIT] run 18394 -- rotation in operation, width 2.32 → 1.93 ns; during → after
+t07_rotation_ramp_end = datetime(2025, 4, 3, 20, 0, 0)    # [SPLIT] run 18388 -- bunch rotation commissioning: width steps up (AD traces); before → during
+t07a_rotation_settled = datetime(2025, 4, 7, 21, 1, 34)   # [SPLIT] run 18394 -- rotation in operation, width drops; during → after
 
 t14_llrf1 = datetime(2025, 4, 23, 16, 40, 4)              # [SPLIT] run 18443 -- LLRF1 analog → digital, inside the 15:10-16:40 beam gap
-t14a_llrf1_settled = datetime(2025, 4, 23, 19, 0, 0)      # [SPLIT] run 18443 -- LLRF1 settled (width back to ~2.4 ns, phase stable)
+t14a_llrf1_settled = datetime(2025, 4, 23, 19, 0, 0)      # [SPLIT] run 18443 -- LLRF1 settled (width back, phase stable)
 
-t15_llrf2_prelude_min = datetime(2025, 4, 29, 14, 0, 0)   # [SPLIT] run 18445 -- pre-switch disturbance: rate halves, width ~3.0 ns, phase +0.8 ns
+t15_llrf2_prelude_min = datetime(2025, 4, 29, 14, 0, 0)   # [SPLIT] run 18445 -- pre-switch disturbance: rate halves, width and phase up
 t15_llrf2_prelude_max = datetime(2025, 4, 29, 15, 10, 0)  # [SPLIT] run 18445 -- disturbance over, back to the pre-switch state
 t15a_spottybeam1_min = datetime(2025, 4, 29, 17, 0, 12)   # run 18445, ~50 min beam gap starts
 t15a_spottybeam1_max = datetime(2025, 4, 29, 17, 50, 27)  # [SPLIT] run 18445 -- LLRF2 intermediate state starts (phase −8.2 → −4.9 ns)
@@ -37,11 +38,11 @@ t18_llrf3_settled = datetime(2025, 5, 6, 20, 26, 3)       # [SPLIT] run 18466 --
 
 t19a_may22_phase_flip_min = datetime(2025, 5, 22, 14, 35, 27)  # [SPLIT] run 18488 -- undeclared half-bucket (~9.5 ns) phase flip
 t19a_may22_phase_flip_max = datetime(2025, 5, 22, 17, 27, 13)  # [SPLIT] run 18488 -- back and settled
-t19b_may23_narrow_start = datetime(2025, 5, 23, 16, 59, 47)    # run 18488 -- first entry after a ~2 h beam gap = narrow state starts; not segmented
-t19b_may23_narrow_end = datetime(2025, 5, 23, 20, 58, 0)       # [SPLIT] run 18488 -- narrow stretch ends (σ 1.49 vs 1.77 after)
+t19b_may23_narrow_start = datetime(2025, 5, 23, 16, 59, 47)    # run 18488 -- first entry after a beam gap = narrow state starts; not segmented
+t19b_may23_narrow_end = datetime(2025, 5, 23, 20, 58, 0)       # [SPLIT] run 18488 -- narrow stretch ends (wider after)
 
 t21_llrf4 = datetime(2025, 6, 2, 14, 29, 57)              # [SPLIT] run 18504 -- LLRF4 → digital, inside the 14:14-14:29 beam gap
-t21_llrf4_settled = datetime(2025, 6, 2, 17, 20, 0)       # [SPLIT] run 18504 -- post-switch offset (+0.7 ns) / width (~3 ns) settled
+t21_llrf4_settled = datetime(2025, 6, 2, 17, 20, 0)       # [SPLIT] run 18504 -- post-switch offset / width settled
 t21a_jun09_offset_step = datetime(2025, 6, 9, 15, 51, 1)  # [SPLIT] run 18507 -- −0.7 ns offset step, cause unknown
 
 t22_bnb_study_min = datetime(2025, 6, 16, 14, 5, 1)       # [SPLIT] run 18518 start -- BNB bunch-width study (narrower); not segmented
@@ -104,8 +105,8 @@ BAD_RUNS = (
 #   - before_b: KRF3 klystron recovery, reduced and stepping intensity, σ follows it → Unstable (no stacked bunch)
 #   - before_c starts at the end of the `beam_return` window (2 chunks, not segmented): first entry 22-Mar-2025 15:15
 # - Own beam state with only a few chunks → not segmented
-#   - bnb_study: Jun 16 BNB bunch-width study, run 18518 = one chunk, σ 1.59 vs after-rotation mean 1.77 (std 0.05)
-#   - may23_narrow: 05-23 16:59 → 20:57 = one chunk, narrow throughout (σ 1.53 vs neighbours 1.79 / 1.78), flat inside
+#   - bnb_study: Jun 16 BNB bunch-width study, run 18518 = one chunk, narrower than the after-rotation chunks
+#   - may23_narrow: 05-23 16:59 → 20:57 = one chunk, narrower than its neighbours throughout, flat inside
 SEGMENTS = (
     (1, 'before_a', ((None, t05_downtime_mar_first_entry),), 'Stable', 'Before rotation',
      'Run start to the 07-Mar-2025 beam downtime (KRF3 klystron replaced, checklist)'),
@@ -127,7 +128,6 @@ SEGMENTS = (
 SEGMENT_NUMBER = {r[1]: r[0] for r in SEGMENTS if r[0] is not None}
 STACK_SEGMENTS = tuple(sorted(SEGMENT_NUMBER, key=SEGMENT_NUMBER.get))
 UNSTABLE_SEGMENTS = tuple(r[1] for r in SEGMENTS if r[3] == 'Unstable')   # drawn black, not stacked
-NO_SEGMENT_WINDOWS = {r[1]: r[2][0] for r in SEGMENTS if r[0] is None}
 
 def is_unsegmented(start, end):
     """True if a chunk [start, end] lies in an own beam state (`SEGMENTS` row with number None)."""
@@ -197,8 +197,6 @@ t23_downtime_june_start = datetime(2025, 6, 23, 15, 59, 47)   # beam downtime --
 t23_downtime_june_end = datetime(2025, 6, 25, 12, 23, 25)     # run 18541 start
 t25_downtime_jun26_start = datetime(2025, 6, 26, 13, 43, 59)  # beam downtime -- run 18543 end
 t25_downtime_jun26_end = datetime(2025, 6, 26, 18, 1, 39)     # run 18550 start
-t27_booster_start = datetime(2025, 6, 30, 20, 30, 0)          # Booster study, ECL "down for an hour" -- no SBND effect of its own
-t27_booster_end = datetime(2025, 6, 30, 21, 0, 0)
 
 # --- Transition windows: beam changing between two stable states (chunks drawn grey, not segmented) ---
 TRANSITION_WINDOWS = (
@@ -209,13 +207,6 @@ TRANSITION_WINDOWS = (
     (t19a_may22_phase_flip_min, t19a_may22_phase_flip_max),
     (t21_llrf4, t21_llrf4_settled),
     (t26a_jun30_widening_start, t28b_waterpump_ramp_end),
-)
-STUDY_WINDOWS = (
-    (t19b_may23_narrow_start, t19b_may23_narrow_end),   # narrow-bunch study
-    (t22_bnb_study_min, t22_bnb_study_max),
-    (t24_booster_start, t24_booster_end),
-    (t27_booster_start, t27_booster_end),
-    (t29_flatinjection_min, t29_flatinjection_max),
 )
 DOWNTIME_WINDOWS = (
     (t02_downtime_feb_start, t02_downtime_feb_end),
@@ -249,4 +240,4 @@ def plot_extended_downtime(ax):
     """Grey band over each `DOWNTIME_WINDOWS` entry longer than `DOWNTIME_MIN_DURATION`."""
     for t_min, t_max in DOWNTIME_WINDOWS:
         if t_max - t_min > DOWNTIME_MIN_DURATION:
-            ax.axvspan(t_min, t_max, color='grey', alpha=0.3)
+            ax.axvspan(t_min, t_max, color='grey', alpha=0.3, lw=0)

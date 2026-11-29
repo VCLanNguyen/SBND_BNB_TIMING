@@ -3,7 +3,7 @@
 - `SEGMENTS`: the stable segments in time order, (run, key); Run 1 Before Rotation B is unstable (no true bucket, no Data/MC comparison)
 - `SEG_NAMES`: key → tech note name; `SEG_COLORS`: key → colour of every segment figure; `UNSTABLE_COLOR` for unstable segments
 - The segment time boundaries, stability and descriptions live in the calibration registry (`calibration/lib/event_timestamps_run{1,2}.py`)
-- `chunk_mask`: the one rule for what belongs to a time chunk (SBND entries, RWM traces)
+- `chunk_mask`: the one rule for what belongs to a time chunk (SBND entries, RWM traces); `period`: the one rule for the period P of a set of chunks
 """
 import ast
 
@@ -28,6 +28,13 @@ def chunk_mask(df, runs, start, end):
     if isinstance(runs, str):
         runs = ast.literal_eval(runs)
     return df['run'].isin(np.atleast_1d(runs)).values & (df['ts'] >= start).values & (df['ts'] <= end).values
+
+
+def period(chunks):
+    """Period P [ns] of a set of time chunks (calibration CSV rows): median of their `period`. Calibration figures and the Data/MC comparison use every
+    fitted chunk of a segment (`samples.segment_period`); the true bucket and its s² tune use the segment's chunks with AD traces
+    (`extraction_inputs.select_chunks`)."""
+    return float(chunks['period'].median())
 
 
 def seg_labels(ev):

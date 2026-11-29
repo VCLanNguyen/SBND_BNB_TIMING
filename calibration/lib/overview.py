@@ -9,7 +9,6 @@ VALUES = {'sigma': r'$\sigma$ [ns]', 'rl_asym': r'$\sigma_R - \sigma_L$ [ns]', '
           'intercept': 'Period-Fit Intercept [ns]'}
 YLIMS = {'sigma': (1.2, 2.8), 'rl_asym': (-0.4, 1.0), 'period': (18.925, 18.945), 'intercept': (510, 545)}
 FMT = {'sigma': '%.2f', 'rl_asym': '%.2f', 'period': '%.3f', 'intercept': None}
-RUN2A = (ev2.t00_run2a_start, ev2.t00_run2a_end)   # Production Run 2A (not processed)
 
 
 def condition_markers(ax, shutdown):
@@ -18,7 +17,7 @@ def condition_markers(ax, shutdown):
     ev1.plot_extended_downtime(ax)
     ev2.plot_narrow_bunch(ax)
     ev2.plot_extended_downtime(ax)
-    ax.axvspan(*RUN2A, color='tab:red', alpha=0.1, lw=0)
+    ax.axvspan(*ev2.RUN2A, color='tab:red', alpha=0.1, lw=0)
     ax.axvspan(*shutdown, color='black', alpha=0.35, lw=0)
     ax.text(shutdown[0] + (shutdown[1] - shutdown[0]) / 2, 0.5, 'Summer 2025\nShutdown', transform=ax.get_xaxis_transform(),
             ha='center', va='center', color='white', fontsize=8, fontweight='bold')

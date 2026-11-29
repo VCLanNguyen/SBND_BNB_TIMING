@@ -10,20 +10,21 @@ import pandas as pd
 
 import paths
 from common import section_libs
-from common.segments import chunk_mask
-from ad_response import SEGMENTS, MIN_AD, AD_MAX_CLIPPED, AD_CONFIGS, ad_config, Grid
+from common.ad_configs import AD_CONFIGS, ad_config
+from common.segments import SEGMENTS, chunk_mask, period
+from ad_response import MIN_AD, AD_MAX_CLIPPED, Grid
 
-section_libs.add('calibration')                                    # Sec. 6 run registries
+section_libs.add('calibration')                                    # Sec. 6 calibration CSV loader and run registries
 import event_timestamps_run1 as _ev1  # noqa: E402
 import event_timestamps_run2 as _ev2  # noqa: E402
+from stacking import load_calibration  # noqa: E402
 
 SEGMENT_NAMES = {run: {n: s for s, n in ev.SEGMENT_NUMBER.items()} for run, ev in ((1, _ev1), (2, _ev2))}
 
 
 def load_calibration_run(run):
-    """Fitted time chunks of the run (rows with a skip reason left out), sorted by start; `seg` = segment name (NaN: no segment)."""
-    db = pd.read_csv(paths.CALIB[run], parse_dates=['start', 'end'])
-    db = db[db['skip_reason'].fillna('') == ''].sort_values('start').reset_index(drop=True)
+    """Fitted time chunks of the run (`calibration/lib` `load_calibration`, index = CSV row); `seg` = segment name (NaN: no segment)."""
+    db = load_calibration(paths.CALIB[run])
     db['seg'] = db['segment'].map(SEGMENT_NAMES[run])
     bad = [s for r, s in SEGMENTS if r == run and not (db.loc[db['seg'] == s, 'segment_status'] == 'Stable').all()]
     assert not bad, f'segments not Stable in {paths.CALIB[run]}: {bad}'
@@ -31,7 +32,7 @@ def load_calibration_run(run):
 
 
 def select_chunks(run, ad_only=True):
-    """{key: dict(sel = chunk rows, ad = good unclipped trace fits with `chunk`, P = median chunk period)} for the run's segments;
+    """{key: dict(sel = chunk rows, ad = good unclipped trace fits with `chunk`, P = `common.segments.period` of `sel`)} for the run's segments;
     `ad_only`: only chunks with ≥ `MIN_AD` traces. `ad['i']` = row of the trace in the Step 1 fits (and bucket npz)."""
     db = load_calibration_run(run)
     f = pd.read_csv(paths.fits_csv(run), parse_dates=['ts'])
@@ -49,7 +50,7 @@ def select_chunks(run, ad_only=True):
         n_ad = fc['chunk'].value_counts()
         if ad_only:
             sel = sel.loc[[ci for ci in sel.index if n_ad.get(ci, 0) >= MIN_AD]]
-        out[(run, seg)] = dict(sel=sel, ad=fc[fc['chunk'].isin(sel.index)], P=sel['period'].median())
+        out[(run, seg)] = dict(sel=sel, ad=fc[fc['chunk'].isin(sel.index)], P=period(sel))
     return out
 
 

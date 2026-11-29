@@ -5,12 +5,14 @@
 - Truth-matched slices: M1 `m1_match`, M2 `m2_true_bucket`, M3 `tdc_box`
 - Unmatched slices: U1 `u1_cosmic` (f_cos = 1), U2 `tdc_box` (own seed)
 - Data and MC: C1 `c1_fit` (Gaussian + flat inside ± `CORE_N` σ, fitted mean subtracted), C2 `c2_fold` (modulo P into [−P/2, P/2))
-- `mc_with_b`: the MC of `prepare` with another b (same random numbers), for the true bucket error band
+- `prepare_segment`: `prepare` of one segment with its inputs (b, period, segment number); `mc_with_b`: the MC of `prepare` with another b (same
+  random numbers), for the true bucket error band
 """
 import numpy as np
 
-from common.samples import (MC_P, CORE_N, BIN_W, preselection, data_core, T_reco, t_proton, mc_preselected, c2_fold, fit_bins, c1_fit,  # noqa: F401
-                            mc_peak)
+import inputs
+from common.samples import preselection, data_core, T_reco, t_proton, c2_fold, c1_fit, mc_peak, segment_number, segment_period
+from common.segments import SEG_COLORS
 
 COSMIC_FRAC_MIN = 1.0                                      # U1: unmatched cosmic slice = f_cos = 1 (all deposited energy from cosmics)
 TDC_BOX = 1.0                                              # TDC box width [ns]: whole-ns RWM timestamp → U(−½, ½) ns
@@ -45,7 +47,7 @@ def u1_cosmic(u):
 
 def prepare(run, seg, d, m, u, comb, P, tt, ff, seg_number):
     """All steps for one segment → dict of the step outputs (`figures` input; `data_final`, `mc_final` = after C2):
-    data entries `d` (`inputs.data_entries`), preselected MC `m`, `u`, `comb` (`mc_preselected`), data period P, b (tt, ff), CSV segment number."""
+    data entries `d` (`samples.data_entries`), preselected MC `m`, `u`, `comb` (`samples.mc_preselected`), data period P, b (tt, ff), CSV segment number."""
     p = dict(run=run, seg=seg, P=P, comb=comb, tt=tt, ff=ff)
     sel = data_core(d, seg_number) & preselection(d)
     p['data_time'] = d.loc[sel, 'calib_time_ns'].values
@@ -63,6 +65,15 @@ def prepare(run, seg, d, m, u, comb, P, tt, ff, seg_number):
     p['c1_mc'] = c1_fit(p['mc_time'], P, ref=mc_peak(p['matched_time']))
     p['data_final'] = c2_fold(p['data_time'] - p['c1_data']['mu'], P)          # C2
     p['mc_final'] = c2_fold(p['mc_time'] - p['c1_mc']['mu'], P)
+    return p
+
+
+def prepare_segment(run, seg, d, m, u, comb):
+    """`prepare` of one segment with its inputs: b (`inputs.true_bucket`), data period P (`samples.segment_period`), CSV segment number; + `color`
+    (segment colour of the figures)."""
+    tt, ff, _ = inputs.true_bucket(run, seg)
+    p = prepare(run, seg, d, m, u, comb, segment_period(run, seg), tt, ff, segment_number(run, seg))
+    p['color'] = SEG_COLORS[seg]
     return p
 
 

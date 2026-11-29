@@ -46,12 +46,14 @@ def time_axis(ax, xlim, fmt='%b\n%Y'):
     ax.tick_params(which='minor', length=2)
 
 
-def plot_chunk_series(ax, df, col, err_col=None, color=None, center=True, center_color='tab:blue', alpha=0.3, ev=_ev1):
+def plot_chunk_series(ax, df, col, err_col=None, color=None, center=True, center_color='tab:blue', alpha=0.3, ev=None):
     """One flat line + error band (`err_col`, default `col` + '_err') per chunk.
-    - `color=None`: blue stable / grey transition (`ev.is_transition`); else one fixed colour
+    - `color=None`: blue stable / grey transition (`ev.is_transition`, `ev` required); else one fixed colour
     - `center`: centre line over the stable (non-transition) chunks
     - `ev`: run registry of the chunks (transition windows)
     """
+    if color is None and ev is None:
+        raise ValueError('plot_chunk_series: pass the run registry ev= (transition chunks) or a fixed color=')
     err_col = err_col or col + '_err'
     for _, row in df.iterrows():
         if pd.isna(row[col]):
@@ -85,7 +87,7 @@ def segment_series(fig, spec, d, ev, run):
     top = spec.subgridspec(2, 1, hspace=0.12)
     ax_s = fig.add_subplot(top[0])
     ax_a = fig.add_subplot(top[1], sharex=ax_s)
-    run2a = (_ev2.t00_run2a_start, _ev2.t00_run2a_end)   # Production Run 2A (not processed, red)
+    run2a = _ev2.RUN2A   # Production Run 2A (not processed, red)
     x0 = run2a[0] if run == 2 else d['start'].min()
     for seg in order:
         g = d[d['seg'] == seg]

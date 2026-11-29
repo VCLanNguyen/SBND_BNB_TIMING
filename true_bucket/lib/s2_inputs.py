@@ -16,20 +16,18 @@ from common.samples import c1_fit, c2_fold, data_core, mc_preselected, preselect
 from extraction import s2_moments
 
 
-def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out):
-    """`data` (`extraction_inputs.segment_inputs`: grid per segment), `chunks` (`extraction_inputs.select_chunks`: AD-matched time chunks), input paths, `out` = the
-    `data_mc` output folder (data entry cache and bias correction CSVs, shared with `data_mc/`) → dict(stk {key: dict(var, LmR, m4, n, W (window half-width),
-    evar (error of var))}, dnu)."""
-    samples.set_paths(ntuple, calib_csv, mc_tree, out)
+def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out, entries):
+    """`data` (`extraction_inputs.segment_inputs`: grid per segment), `chunks` (`extraction_inputs.select_chunks`: AD-matched time chunks, index = CSV row
+    = `calib_chunk`), input paths, `out` = the `data_mc` output folder (applied-calibration cache and bias correction CSVs, shared with `data_mc/`), `entries`
+    = the entry cache folder → dict(stk {key: dict(var, LmR, m4, n, W (window half-width), evar (error of var))}, dnu)."""
+    samples.set_paths(ntuple, calib_csv, mc_tree, out, entries)
     cells = read('data')
     stk = {}
     for run in sorted({k[0] for k in chunks}):
         d = samples.data_entries(run)
-        db = samples.calibration(run)
         for k, ch in chunks.items():
             if k[0] != run:
                 continue
-            assert (db.loc[ch['sel'].index, 'start'].values == ch['sel']['start'].values).all(), 'chunk rows differ between the loaders'
             g = data[k]['grid']
             sel = (data_core(d, samples.segment_number(*k)) & preselection(d)
                    & d['calib_chunk'].isin(ch['sel'].index).values)

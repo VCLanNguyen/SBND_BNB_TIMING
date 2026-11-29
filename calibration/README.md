@@ -1,6 +1,6 @@
 # RWM Calibration (tech note Sec. 6)
 
-Per-time-chunk calibration of SBND BNB bucket timing against the RWM: bucket positions, period, bunch width σ and skewness σR − σL. Applying it puts every entry on its bucket: `calib_time_ns` = entry time − bucket position.
+Per-time-chunk calibration of SBND BNB bucket timing against the RWM: bucket positions, period, bunch width σ and skewness σR − σL. Applying it puts every entry on its bucket: `calib_time_ns` = entry time − bucket position; `calib_chunk` = CSV row of the entry, `calib_status` = in_spill / before_spill / after_spill / skipped_chunk / bad_time / no_chunk (`apply_calibration.ipynb` step by step, `lib/stacking.py` `apply_to_tree` for the other sections: same output, checked in the notebook).
 
 Method and results: SBND timing tech note (SBN-doc-XXXXX, TODO), Sec. "RWM Calibration".
 
@@ -13,12 +13,12 @@ calibration/
   segmentation.ipynb          per-segment σ / σR − σL and stacked bunch (tech note Figs. calib_results_segments_run{1,2}, Tabs. segments / no_segment, App. "Time Chunks")
   apply_calibration.ipynb     how to apply the calibration CSV to an uncalibrated ntuple, step by step
   lib/
-    calib_fit_helpers.py      ntuple loader, chunking, bucket finding, period / σ / skewness fits, CSV columns
+    calib_fit_helpers.py      entries of the ntuple (`common/entries.py`), chunking, bucket finding, period / σ / skewness fits, CSV columns
     run_table.py              run table, run groups and splits
     event_timestamps_run1.py  Run 1 registry: hard boundaries, bad runs, segments, chunk labels (+ figure markers)
     event_timestamps_run2.py  Run 2 registry (same layout)
     registry.py               window / label logic shared by the two registries
-    stacking.py               figures: CSV loader, entry → bucket assignment, stacked-bunch fit
+    stacking.py               the calibration CSV reader (every section), applying it (entry → CSV row and bucket), stacked-bunch fit
     plot_helpers.py           figures: segment colours (+ black for unstable), per-chunk series, σ time series by segment (also used by data_mc)
     overview.py               figures: calibration outputs vs time, beam-condition markers (also used by true_bucket/sbnd_vs_ad)
     calibration_tables.py     tech note tables: segments, time chunks (LaTeX)
@@ -31,7 +31,7 @@ Root README: data ntuples (`config.NTUPLE`), run order, time and memory. Outputs
 
 | Notebook | Writes |
 |---|---|
-| `calibration` | `run{1,2}/sbnd_fine_calibration.csv` + `*_lean.pkl` entry caches |
+| `calibration` | `run{1,2}/sbnd_fine_calibration.csv`; the ntuple entry cache of every section in `OUT_DIR/entries/` |
 | `segmentation` | `figures/calib_results_segments_run{1,2}.png`; `tables/tables_segments.tex`, `tables/appendix_chunks.tex` (tech note Tabs. segments / no_segment, App. "Time Chunks") |
 | `overview` | `figures/calib_results_overview.png` |
 | `apply_calibration` | nothing (table in memory) |
@@ -51,7 +51,7 @@ One row per time chunk, in time order; uncalibrated time chunks are kept with em
 | `period_chi2ndof`, `sigma_chi2ndof`, `n_buckets`, `fit_entries` | fit quality, buckets used, entries fitted (= `entries`) |
 | `segment`, `segment_status`, `constants`, `bunch_condition`, `logs`, `skip_reason` | stacking segment (1, 2, …), its status (Stable / Unstable), Yes / LowStats / FitFailed, beam condition and supporting log, why skipped |
 
-How to apply it to an uncalibrated ntuple: `apply_calibration.ipynb`.
+How to apply it to an uncalibrated ntuple: `apply_calibration.ipynb`. Period P of a segment = median `period` of its fitted chunks (`common.segments.period`; the true bucket uses the segment's chunks with AD traces, `true_bucket/README.md`).
 
 ## Changing the calibration
 

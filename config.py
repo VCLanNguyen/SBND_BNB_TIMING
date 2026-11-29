@@ -2,7 +2,7 @@
 
 - External inputs: data ntuples, MC ntuple, raw RWM trace stores (Fermilab copies listed in the README with their md5)
 - Products of earlier sections: by default read from this repo's output (run Secs. 6 → 7 → 8 in order); to run a later section alone, point
-  `CALIB_CSV` / `TRUE_BUCKET` to the shipped copies (README: Inputs)
+  `CALIB_CSV` / `TRUE_BUCKET` / `TRUE_BUCKET_VARIANTS` to the shipped copies (README: Inputs)
 - Every notebook Setup calls `show(...)`: prints each path it uses and warns when a product's md5 differs from the shipped one
 """
 import os
@@ -17,7 +17,7 @@ NTUPLE = {1: '/path/to/run1_timing_calib_ntuple.root',     # data ntuples (Timin
 MC_TREE = '/path/to/mc_v2_tempvisfix.root'                 # MC ntuple (TimingCalibAna module)
 AD_STORE = {1: '/path/to/run1_rwm_traces',                 # raw RWM trace stores: folders of run_<DAQ run>.npz (untarred)
             2: '/path/to/run2_rwm_traces'}
-OUT_DIR = f'{ROOT}/output'                                 # every notebook writes here: OUT_DIR/{calibration,true_bucket,data_mc}
+OUT_DIR = f'{ROOT}/output'                                 # every notebook writes here: OUT_DIR/{calibration,true_bucket,data_mc,entries}
 
 # ===== Products of earlier sections (default: this repo's output) =====
 CALIB_CSV = {run: f'{OUT_DIR}/calibration/run{run}/sbnd_fine_calibration.csv' for run in (1, 2)}   # Sec. 6 → Secs. 7, 8
@@ -36,9 +36,18 @@ def out(section):
     return d
 
 
+def check_md5(label, path):
+    """Print `label` and `path`; a product with a `SHIPPED_MD5` entry also gets its md5 check (the producing notebooks, on what they wrote)."""
+    note = ''
+    if label in SHIPPED_MD5:
+        m = md5(path)
+        note = '  md5 = shipped' if m == SHIPPED_MD5[label] else f'  WARNING md5 {m} != shipped {SHIPPED_MD5[label]}'
+    print(f'{label:13s} {path}{note}')
+
+
 def show(*names):
     """Print the paths of `names` (any of NTUPLE, MC_TREE, AD_STORE, CALIB_CSV, TRUE_BUCKET, TRUE_BUCKET_VARIANTS, OUT_DIR); products are md5-checked against
-    `SHIPPED_MD5`, missing inputs raise."""
+    `SHIPPED_MD5` (`check_md5`), missing inputs raise."""
     for name in names:
         value = globals()[name]
         for key, p in (value.items() if isinstance(value, dict) else [(None, value)]):
@@ -48,8 +57,4 @@ def show(*names):
                 continue
             if not os.path.exists(p):
                 raise FileNotFoundError(f'{label} not found: {p!r} -- set it in config.py (README: Inputs)')
-            note = ''
-            if label in SHIPPED_MD5:
-                m = md5(p)
-                note = '  md5 = shipped' if m == SHIPPED_MD5[label] else f'  WARNING md5 {m} != shipped {SHIPPED_MD5[label]}'
-            print(f'{label:13s} {p}{note}')
+            check_md5(label, p)

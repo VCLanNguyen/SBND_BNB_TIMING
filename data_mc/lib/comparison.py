@@ -8,9 +8,11 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
+from common import samples
+from common.samples import BIN_W, c1_fit, fit_bins
 from common.segments import SEGMENTS, SEG_NAMES, SEG_COLORS
 from common.style import FULL, RC, DPI
-from steps import BIN_W, c1_fit, fit_bins, mc_with_b
+from steps import mc_with_b
 
 SEGS = {run: {s: SEG_NAMES[s] for r, s in SEGMENTS if r == run} for run in (1, 2)}   # stable segments, tech note names
 FINE_N = 2.5                                                # single fine bins inside the data core x0 ± this × σ
@@ -137,21 +139,22 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
 
 def run_series(fig, spec, run):
     """σ and σR − σL per time chunk by segment (`calibration/lib` `plot_helpers.segment_series`, as `calibration/segmentation.ipynb`)."""
-    stacking, _, regs = inputs.calib_repo()
+    _, _, regs = samples.calib_repo()
     from plot_helpers import segment_series
     from registry import assign_segments
-    segment_series(fig, spec, assign_segments(stacking.load_calibration(inputs.CALIB_CSV[run]), regs[run]), regs[run], run)
+    segment_series(fig, spec, assign_segments(samples.calibration(run), regs[run]), regs[run], run)
 
 
 def run_figure(run, res, name='results_data_mc_run{run}'):
-    """Per run: time series on top, 2 × 2 data / MC pairs per segment (`res` = {seg: `compare` result}) → `<name>.png` (default
+    """Per run: time series on top, data / MC pairs per segment (2 per row) (`res` = {seg: `compare` result}) → `<name>.png` (default
     `results_data_mc_run<run>.png`)."""
-    inputs.calib_repo()
+    samples.calib_repo()
     plt.rcParams.update(RC)
-    fig = plt.figure(figsize=(FULL, 10.2))
-    gs = fig.add_gridspec(2, 1, height_ratios=(1, 1.45), hspace=0.42)
+    nrow = (len(SEGS[run]) + 1) // 2                         # data / MC pairs: 2 per row
+    fig = plt.figure(figsize=(FULL, 10.2 * (1 + 0.725 * nrow) / 2.45))
+    gs = fig.add_gridspec(2, 1, height_ratios=(1, 0.725 * nrow), hspace=0.42)
     run_series(fig, gs[0], run)
-    bot = gs[1].subgridspec(2, 2, hspace=0.32, wspace=0.32)
+    bot = gs[1].subgridspec(nrow, 2, hspace=0.32, wspace=0.32)
     for j, (seg, title) in enumerate(SEGS[run].items()):
         cell = bot[j // 2, j % 2].subgridspec(2, 1, height_ratios=(2, 1), hspace=0.06)
         ax_d = fig.add_subplot(cell[0])

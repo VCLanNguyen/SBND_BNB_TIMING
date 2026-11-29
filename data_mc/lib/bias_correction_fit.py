@@ -7,11 +7,10 @@ time on the reconstructed position, light and charge variables.
   its generator bucket)
 - x0 of a set of slices: `x0_cells` (mean within ± `win`, iterated); x0 bias per equal-count bin of a variable: `x0_bias`
 - Correction: `fit` = the blocks of `STRUCTURE` fitted together + one offset per segment × flash TPC (data) or per flash TPC (MC); `shift`
-  evaluates the fitted correction on any slices; `write` / `read` = CSVs + input stamp in `common.bias_correction.folder()`
+  evaluates the fitted correction on any slices; `write` / `common.bias_correction.read` = CSVs + input stamp in `common.bias_correction.folder()`
 - Comparison with the correction (tech note Sec. "Comparison with Data/MC Bias Correction"): `corrected` = Step C2 output of one segment with the
   shift subtracted, then Steps C1 and C2 again
 """
-import json
 import os
 
 import numpy as np
@@ -19,10 +18,10 @@ import pandas as pd
 import scipy.linalg as sla
 import scipy.sparse as sps
 
-import inputs
 from comparison import SEGS
-from steps import CORE_N, MC_P, c1_fit, c2_fold, mc_peak, T_reco
-from common.bias_correction import STAMP, folder, input_stamp, RAW, RAW_PLOT, VARS, PLOT_VARS, LOG, values, cells_eval, shift, read, corrector, data_rows  # noqa: F401
+from common.bias_correction import LOG, corrector, data_rows, folder, input_stamp, stamp_path, values
+from common.io import write_stamp
+from common.samples import CORE_N, MC_P, T_reco, c1_fit, c2_fold, mc_peak, segment_period
 
 STRUCTURE = (('ax', None, False), ('pp', None, True), ('ph', None, True), ('cwx', None, True), ('pe', None, True), ('flash_wy', None, True),
              ('q', 'pe_q', True), ('flash_wz', None, True), ('acx', None, True), ('flash_y', 'y', True), ('flash_z', 'z', True),
@@ -33,7 +32,7 @@ WIN_N = CORE_N                              # x0 window ± this × σ (σ = Step
 X0_ITER = 4                                 # x0 window iterations
 N_MIN = 200                                 # slices per cell (fewer → no cell)
 N_MIN_GROUP = 4000                          # slices per flash TPC × band of a block (fewer → no cells there)
-TAIL_MIN = 3000                             # `end_edges`: last split bin split into bins of ≥ this many slices
+TAIL_MIN = 3000                             # `_end_edges`: last split bin split into bins of ≥ this many slices
 RIDGE = 1.0                                 # joint fit: ridge per cell (slice equivalents)
 LAM_C = 1e6                                 # joint fit: weight of the zero-mean rows (block × flash TPC × |x| band)
 MAX_IT = 15                                 # joint fit: x0 window iterations at most
@@ -56,12 +55,12 @@ def _sample(df, t, P, seg):
 
 def data_sample(D):
     """Data slices of the bias correction: per segment of `SEGS` the preselected entries of the 81 core buckets after Step C2 (calibrated time −
-    Step C1 fitted mean, folded at the segment period P), every segment together; `D` = {run: `inputs.data_entries(run)`}."""
+    Step C1 fitted mean, folded at the segment period P), every segment together; `D` = {run: `samples.data_entries(run)`}."""
     parts = []
     for run, segs in SEGS.items():
         for seg in segs:
             d = data_rows(D[run], run, seg)
-            P = inputs.segment_period(run, seg)
+            P = segment_period(run, seg)
             t = d['calib_time_ns'].values
             parts.append((d, c2_fold(t - c1_fit(t, P)['mu'], P), P, f'{run}|{seg}'))
     df = pd.concat([p[0] for p in parts], ignore_index=True)
@@ -72,7 +71,7 @@ def data_sample(D):
 
 
 def mc_sample(m):
-    """MC slices of the bias correction: truth-matched preselected slices (`steps.mc_preselected`), reco time T relative to its generator bucket
+    """MC slices of the bias correction: truth-matched preselected slices (`samples.mc_preselected`), reco time T relative to its generator bucket
     (T − Step C1 fitted mean, folded at `MC_P`); one segment 'all'."""
     T = T_reco(m)
     t = c2_fold(T - c1_fit(T, MC_P, ref=mc_peak(T))['mu'], MC_P)
@@ -288,14 +287,13 @@ def spec_of(tb):
 
 
 def write(s, name):
-    """Cells and offsets of a fitted sample → `folder()/<name>_blocks.csv`, `<name>_offsets.csv` (+ the input stamp `STAMP`) → paths."""
+    """Cells and offsets of a fitted sample → `folder()/<name>_blocks.csv`, `<name>_offsets.csv`, then the input stamp (`stamp_path`) → paths."""
     d = folder()
     os.makedirs(d, exist_ok=True)
-    with open(f'{d}/{STAMP}', 'w') as fh:
-        json.dump(input_stamp(), fh)
     p = (f'{d}/{name}_blocks.csv', f'{d}/{name}_offsets.csv')
     s['tab'].to_csv(p[0], index=False)
     s['off'].to_csv(p[1], index=False)
+    write_stamp(stamp_path(name), input_stamp())
     return p
 
 

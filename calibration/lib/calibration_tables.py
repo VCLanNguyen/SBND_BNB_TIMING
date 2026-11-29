@@ -1,26 +1,20 @@
 """Tech note tables of the calibration results (Sec. "Segmentation by Bunch Width" Tabs. segments / no_segment, Appendix "Run 1 and Run 2
 Time Chunks"), written as LaTeX by `segmentation.ipynb`.
 
-- `load`: rows of a calibration CSV; `segment_summary`: per-segment median ± 3σ of σ, σR − σL (as the segmentation figure legends)
+- Rows: every row of a calibration CSV (`stacking.load_calibration(include_bad=True)`); `segment_summary`: per-segment median ± 3σ of σ, σR − σL
+  (`common.segments.median_3sigma`, as the segmentation figure legends)
 - `segment_tables`, `chunk_appendix`: lines of `tables_segments.tex`, `appendix_chunks.tex`
 """
-import csv
-from datetime import datetime
-
-import numpy as np
+import pandas as pd
 
 import event_timestamps_run1
 import event_timestamps_run2
-from common.segments import SEG_NAMES
+from common.segments import SEG_NAMES, median_3sigma
 
 COND_TEXT = {'Width Changing': 'Width change', 'Step Changing': 'Offset step', 'Width + Step Changing': 'Width change + offset step'}   # CSV bunch_condition → TN wording
 CONST_TEXT = {'LowStats': 'Too few entries', 'FitFailed': 'Fit failed'}   # CSV constants → TN wording
 REG = {1: event_timestamps_run1.SEGMENTS, 2: event_timestamps_run2.SEGMENTS}
 SEG_NAME = {run: {str(r[0]): SEG_NAMES[r[1]] for r in REG[run] if r[0] is not None} for run in (1, 2)}   # segment number → tech note name
-
-
-def stamp(t):
-    return datetime.strptime(t[:19], '%Y-%m-%d %H:%M:%S')
 
 
 def fmt(dt):
@@ -46,9 +40,9 @@ def table(run, rows):
            r'\toprule \# & Start & End & Duration & Entries & Constants & Bunch condition & Segment \\ \midrule \endfirsthead',
            r'\toprule \# & Start & End & Duration & Entries & Constants & Bunch condition & Segment \\ \midrule \endhead',
            r'\endfoot', r'\bottomrule \endlastfoot']
-    for i, r in enumerate(rows, 1):
-        t0, t1 = stamp(r['start']), stamp(r['end'])
-        seg = SEG_NAME[run].get(r['segment'].split('.')[0], '')
+    for i, (_, r) in enumerate(rows.iterrows(), 1):
+        t0, t1 = r['start'].floor('s'), r['end'].floor('s')
+        seg = SEG_NAME[run].get(_seg(r), '')
         cond = '' if r['bunch_condition'] == '-' else COND_TEXT.get(r['bunch_condition'], r['bunch_condition'])
         start, end = t0.strftime('%d-%b-%Y %H:%M'), t1.strftime('%d-%b-%Y %H:%M')
         entries = f'{int(r["entries"]):,}'.replace(',', r'\,')   # thin-space thousands separator (TN convention)
@@ -57,10 +51,9 @@ def table(run, rows):
     return out
 
 
-def load(csv_path):
-    """Rows of a calibration CSV (dicts of strings), in time order."""
-    with open(csv_path) as f:
-        return sorted(csv.DictReader(f), key=lambda r: r['start'])
+def _seg(r):
+    # CSV segment number of a row as text ('' = none)
+    return '' if pd.isna(r['segment']) else str(int(r['segment']))
 
 
 def segment_summary(seg_df):
@@ -71,15 +64,15 @@ def segment_summary(seg_df):
         for seg, g in d.groupby('seg'):
             row = dict(chunks=len(g))
             for col in ('sigma', 'rl_asym'):
-                q16, med, q84 = g[col].quantile([0.16, 0.5, 0.84])
-                row[f'{col}_median'], row[f'{col}_3sigma'] = round(med, 2), round(3 * (q84 - q16) / 2, 2)
+                med, s3 = median_3sigma(g[col])
+                row[f'{col}_median'], row[f'{col}_3sigma'] = round(med, 2), round(s3, 2)
             out[(run, seg)] = row
     return out
 
 
 def segment_tables(rows, summ):
     """Tab. segments (chunks per segment + median ± 3σ of P, σ, σR − σL) and Tab. no_segment (chunks without a segment, by reason);
-    `rows` = {run: `load`}, `summ` = `segment_summary` → lines of the .tex file."""
+    `rows` = {run: every CSV row (`load_calibration(include_bad=True)`)}, `summ` = `segment_summary` → lines of the .tex file."""
     out = [r'\begin{table}[htbp]', r'    \centering',
            r'    \caption{Bunch-width segments of Run 1 and Run 2. From / To: first entry of the segment and first entry after it. '
            r'$P$, $\sigma$, $\sigma_R - \sigma_L$: median $\pm 3\sigma$ of the time-chunk values, not given for the unstable segment.}',
@@ -91,29 +84,29 @@ def segment_tables(rows, summ):
         out.append(rf'        \multicolumn{{8}}{{l}}{{\textbf{{Run {run}}}}} \\')
         segs = sorted((r for r in REG[run] if r[0] is not None), key=lambda r: r[0])
         for i, (num, name, wins, status, state, _) in enumerate(segs):
-            n = sum(r['segment'].split('.')[0] == str(num) for r in rows[run])
+            seg_rows = rows[run][(rows[run]['segment'] == num).fillna(False).values]
+            n = len(seg_rows)
             span = (rf'\multicolumn{{2}}{{l}}{{{len(wins)} narrow-bunch periods}}' if len(wins) > 1
                     else f'{edge(wins[0][0], "Run start")} & {edge(wins[0][1], "Run end")}')
             sm = summ.get((run, name), dict(chunks=0))
             assert int(sm['chunks']) == n, (run, name, sm['chunks'], n)   # registry segments = CSV labels
-            per = np.array([float(r['period']) for r in rows[run] if r['segment'].split('.')[0] == str(num) and r['constants'] == 'Yes'])
-            q16, med, q84 = np.quantile(per, [0.16, 0.5, 0.84])   # P column (cited by the tech note Step C2): median ± 3σ of the chunk periods, as σ
-            vals = '-- & -- & --' if status == 'Unstable' else f"${med:.4f} \\pm {3 * (q84 - q16) / 2:.4f}$ & {pm(sm, 'sigma')} & {pm(sm, 'rl_asym')}"
+            med, s3 = median_3sigma(seg_rows.loc[seg_rows['constants'] == 'Yes', 'period'])   # P column (cited by the tech note Step C2): median ± 3σ, as σ
+            vals = '-- & -- & --' if status == 'Unstable' else f"${med:.4f} \\pm {s3:.4f}$ & {pm(sm, 'sigma')} & {pm(sm, 'rl_asym')}"
             out.append(f"        {SEG_NAME[run][str(num)]} & {span} & {status} & {n} & {vals} \\\\")
         out.append(r'        \midrule' if run == 1 else r'        \bottomrule')
     out += [r'    \end{tabular}', r'\end{table}', '',
             r'\begin{table}[htbp]', r'    \centering', r'    \caption{Time chunks without a segment.}', r'    \label{tab:no_segment}',
             r'    \small', r'    \begin{tabular}{llr}', r'        \toprule', r'        Run & Reason & Chunks \\', r'        \midrule']
     for run in (1, 2):
-        no_const = sum(r['constants'] != 'Yes' for r in rows[run])
-        short = sum(r['constants'] == 'Yes' and not r['segment'] for r in rows[run])
+        no_const = int((rows[run]['constants'] != 'Yes').sum())
+        short = int(((rows[run]['constants'] == 'Yes') & rows[run]['segment'].isna()).sum())
         out += [f'        Run {run} & No constants (too few entries or fit failed) & {no_const} \\\\',
                 f'              & Short beam state & {short} \\\\', r'        \midrule' if run == 1 else r'        \bottomrule']
     return out + [r'    \end{tabular}', r'\end{table}', '']
 
 
 def chunk_appendix(rows):
-    """Appendix "Run 1 and Run 2 Time Chunks": intro + one longtable per run; `rows` = {run: `load`} → lines of the .tex file."""
+    """Appendix "Run 1 and Run 2 Time Chunks": intro + one longtable per run; `rows` = {run: every CSV row} → lines of the .tex file."""
     def seg_count(run):
         n = {st: sum(r[0] is not None and r[3] == st for r in REG[run]) for st in ('Stable', 'Unstable')}
         word = lambda k, st: f"{k} {st.lower()} segment{'s' if k != 1 else ''}"

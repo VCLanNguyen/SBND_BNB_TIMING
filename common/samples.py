@@ -1,13 +1,13 @@
 """SBND data and MC samples shared by the s² tune (`true_bucket/`) and the Data/MC comparison (`data_mc/`): ntuple loading with the Sec. 6
 calibration applied, preselection, MC slices, Steps C1 and C2 (tech note Sec. "How to Prepare Data and MC").
 
-- `set_paths`: ntuples, calibration CSVs, MC ntuple (inputs, never written to), `OUT` = folder of the data entry cache
-- Data: `data_entries` (every entry: applied calibration (`calibration/lib` `load_raw_df` + `apply_to_tree`) joined by entry key to the preselection
-  and bias correction variables; cached in `OUT/run{1,2}/data_entries.pkl`), `calibration`, `segment_number`, `segment_period`
+- `set_paths`: ntuples, calibration CSVs, MC ntuple (inputs, never written to), `OUT` = folder of the applied-calibration cache, `ENTRIES` = the
+  ntuple entry cache (`common/entries.py`)
+- Data: `data_entries` (every entry: the ntuple entries with the applied calibration (`calibration/lib` `apply_to_tree`), the preselection and bias
+  correction variables; the applied calibration cached in `OUT/run{1,2}/data_entries.pkl`), `calibration`, `segment_number`, `segment_period`
 - MC: `mc_slices` (corrected-flash slices, truth match, true ν time legs, correction variables), `mc_preselected`
 - Preselection `preselection`, data spill window `data_core` (81 core buckets), Steps C1 `c1_fit` and C2 `c2_fold`
 """
-import json
 import os
 
 import numpy as np
@@ -15,24 +15,19 @@ import pandas as pd
 import uproot
 from scipy.optimize import curve_fit
 
-from common import section_libs
-from common.io import RWM_MAX_UINT64, TREE, md5
-
-KEY = ['run', 'subrun', 'event', 'slice_id']               # entry key (as calibration/lib `SLICE_KEY`)
-
-PRESEL_COLS = ['nu_score', 'bfm_score', 'nu_vtx_x', 'nu_vtx_y', 'nu_vtx_z']   # preselection variables (`steps.preselection`)
-
-CORR_COLS = ['particle_prop_time_ns', 'photon_prop_time_ns', 'bfm_flash_pes', 'bfm_flash_center_y', 'bfm_flash_center_z', 'bfm_flash_width_y',
-             'bfm_flash_width_z', 'bfm_charge_total', 'bfm_charge_center_x', 'bfm_charge_width_x', 'flash_tpc']   # bias correction variables (`bias_correction.RAW`)
-
-PLOT_COLS = ['bfm_charge_center_y', 'bfm_charge_center_z', 'bfm_charge_width_y', 'bfm_charge_width_z', 'bfm_chi2']   # distributions only, not in the correction (`bias_correction.RAW_PLOT`; + `bfm_score` of `PRESEL_COLS`)
+from common import entries, section_libs
+from common.entries import CORR_COLS, KEY, PLOT_COLS, PRESEL_COLS
+from common.fit_primitives import N_CORE_BUCKETS
+from common.io import NO_VALUE, TREE, md5, stamp_matches, write_stamp
+from common.segments import period
 
 NTUPLE = {1: None, 2: None}     # data ntuple per run
 
 CALIB_CSV = {1: None, 2: None}  # calibration CSV per run (Sec. 6 output)
 
 MC_TREE = None                  # MC module ntuple
-OUT = None                      # data entry cache folder (`set_paths`): OUT/run{1,2}/data_entries.pkl
+OUT = None                      # applied-calibration cache folder (`set_paths`): OUT/run{1,2}/data_entries.pkl
+ENTRIES = None                  # ntuple entry cache folder (`set_paths`, `common/entries.py`)
 
 
 def _need(p, what):
@@ -54,54 +49,46 @@ def calib_repo():
 _CALIB = {}
 
 
-def calibration(run):
-    """Fitted rows of the run's calibration CSV (`calibration/lib` `load_calibration`; row = `calib_chunk`), read once per path."""
-    if (run, CALIB_CSV[run]) not in _CALIB:
+def calibration(run, include_bad=False):
+    """Rows of the run's calibration CSV (`calibration/lib` `load_calibration`; index = CSV row = `calib_chunk`): fitted rows, or every row
+    (`include_bad`), read once per path."""
+    k = (run, CALIB_CSV[run], include_bad)
+    if k not in _CALIB:
         stacking, _, _ = calib_repo()
-        _CALIB[(run, CALIB_CSV[run])] = stacking.load_calibration(CALIB_CSV[run])
-    return _CALIB[(run, CALIB_CSV[run])].copy()
+        _CALIB[k] = stacking.load_calibration(CALIB_CSV[run], include_bad=include_bad)
+    return _CALIB[k].copy()
 
 
-def _entry_vars(run):
-    # entry key + `PRESEL_COLS` + `CORR_COLS` + `PLOT_COLS` from the ntuple, same entries as `load_raw_df` (corrected flash, good RWM timestamp, first row per key)
-    parts = []
-    cols = KEY + PRESEL_COLS + CORR_COLS + PLOT_COLS + ['corr_flash_status', 'tdc_rwm_ns']
-    for a in uproot.open(NTUPLE[run])[TREE].iterate(cols, library='pd', step_size='200 MB'):
-        keep = (a['corr_flash_status'] == 0) & (a['tdc_rwm_ns'] != 0) & (a['tdc_rwm_ns'] != RWM_MAX_UINT64)
-        parts.append(a.loc[keep, KEY + PRESEL_COLS + CORR_COLS + PLOT_COLS])
-    return pd.concat(parts, ignore_index=True).drop_duplicates(KEY)
-
-
-def _read_json(p):
-    with open(p) as f:
-        return json.load(f)
+CALIB_OUT = ['calib_chunk', 'calib_status', 'calib_bucket', 'calib_bucket_pos_ns', 'calib_time_ns', 'segment', 'bucket_index']   # applied calibration
 
 
 def data_entries(run, rebuild=False):
-    """Every entry of the run's ntuple with a corrected flash and a good RWM timestamp: applied calibration (`calibration/lib`
-    `apply_to_tree`) + `PRESEL_COLS` + `CORR_COLS` + `PLOT_COLS`, joined by `KEY`; cached in `OUT/run<run>/data_entries.pkl`, rebuilt when the CSV md5, the
-    ntuple mtime or the columns change.
-    - `calib_chunk` (row of `calibration`), `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` (= entry time − bucket position)
+    """Every entry of the run's ntuple (`common.entries`: corrected flash, good RWM timestamp): `KEY`, the applied calibration (`calibration/lib`
+    `apply_to_tree`), `PRESEL_COLS` + `CORR_COLS` + `PLOT_COLS`; the applied calibration cached in `OUT/run<run>/data_entries.pkl`, rebuilt when the
+    CSV md5 or the ntuple changes.
+    - `calib_chunk` (CSV row), `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` (= entry time − bucket position)
     - `segment` (CSV `segment` of the chunk), `bucket_index` = `calib_bucket` − `window_offset` (core buckets 0 … 80, edge −2, −1 / 81, 82)
     """
-    p, ps = f'{OUT}/run{run}/data_entries.pkl', f'{OUT}/run{run}/data_entries.json'
-    stamp = dict(csv_md5=md5(CALIB_CSV[run]), ntuple=NTUPLE[run], ntuple_mtime=os.path.getmtime(NTUPLE[run]), columns=PRESEL_COLS + CORR_COLS + PLOT_COLS)
-    if not rebuild and os.path.exists(p) and os.path.exists(ps) and _read_json(ps) == stamp:
-        return pd.read_pickle(p)
-    stacking, cfh, _ = calib_repo()
-    db = calibration(run)
-    a = stacking.apply_to_tree(cfh.load_raw_df(NTUPLE[run], columns=cfh.RAW_COLUMNS), db)
-    a = a[KEY + ['calib_chunk', 'calib_status', 'calib_bucket', 'calib_pos', 'calib_resid']].rename(
-        columns={'calib_pos': 'calib_bucket_pos_ns', 'calib_resid': 'calib_time_ns'})
-    v = _entry_vars(run)
-    d = a.merge(v, on=KEY, how='left', validate='one_to_one', indicator=True)
-    assert (d.pop('_merge') == 'both').all(), 'entry of the applied calibration without entry variables'
-    ok = d['calib_chunk'].values >= 0
-    d['segment'] = pd.array(np.where(ok, db['segment'].reindex(d['calib_chunk']).values, pd.NA), dtype='Int64')
-    d['bucket_index'] = d['calib_bucket'] - np.where(ok, db['window_offset'].reindex(d['calib_chunk']).values, np.nan)
-    d.reset_index(drop=True).to_pickle(p)
-    with open(ps, 'w') as f:
-        json.dump(stamp, f)
+    e = entries.load(NTUPLE[run], KEY + PRESEL_COLS + CORR_COLS + PLOT_COLS + ['opflash_t0_corrected_ns'], ENTRIES, run)
+    p = f'{OUT}/run{run}/data_entries.pkl'
+    stamp = dict(csv_md5=md5(CALIB_CSV[run]), ntuple=NTUPLE[run], ntuple_mtime=os.path.getmtime(NTUPLE[run]), n=len(e))
+    if rebuild or not (os.path.exists(p) and stamp_matches(p[:-4] + '.json', stamp)):
+        stacking, _, _ = calib_repo()
+        db = calibration(run, include_bad=True)
+        a = stacking.apply_to_tree(e[['run', 'ts', 'uncalib_time_ns', 'opflash_t0_corrected_ns']], db)
+        ok = a['calib_chunk'].values >= 0
+        a['segment'] = pd.array(np.where(ok, db['segment'].reindex(a['calib_chunk']).values, pd.NA), dtype='Int64')
+        a['bucket_index'] = a['calib_bucket'] - np.where(ok, db['window_offset'].astype('float64').reindex(a['calib_chunk']).values, np.nan)
+        a[CALIB_OUT].reset_index(drop=True).to_pickle(p)
+        write_stamp(p[:-4] + '.json', stamp)
+    c = pd.read_pickle(p)
+    d = e[KEY].reset_index(drop=True)
+    for col in CALIB_OUT[:5]:
+        d[col] = c[col].values
+    for col in PRESEL_COLS + CORR_COLS + PLOT_COLS:
+        d[col] = e[col].values
+    for col in CALIB_OUT[5:]:
+        d[col] = c[col].values
     return d
 
 
@@ -111,9 +98,9 @@ def segment_number(run, seg):
 
 
 def segment_period(run, seg):
-    """Data period P of the segment [ns]: median `period` of its calibrated time chunks (CSV constants Yes)."""
+    """Data period P of the segment [ns]: `common.segments.period` of all its calibrated time chunks (the s² tune uses its AD-matched chunks only)."""
     db = calibration(run)
-    return float(db.loc[(db['segment'] == segment_number(run, seg)) & (db['constants'] == 'Yes'), 'period'].median())
+    return period(db[(db['segment'] == segment_number(run, seg)).fillna(False).values])
 
 
 MC_COLS = list(dict.fromkeys(['corr_flash_status', 'tmatch_index', 'tmatch_cosmic_frac', 'opflash_t0_corrected_ns', 'nu_tof_charge_ns',
@@ -129,14 +116,15 @@ def mc_slices():
     return m
 
 
-def set_paths(ntuple, calib_csv, mc_tree, out):
-    """Input paths (any readable path, local or Fermilab; never written to), `out` = data entry cache folder (creates `out/run1`, `out/run2`)."""
-    global MC_TREE, OUT
+def set_paths(ntuple, calib_csv, mc_tree, out, entries):
+    """Input paths (any readable path, local or Fermilab; never written to), `out` = applied-calibration cache folder (creates `out/run1`, `out/run2`),
+    `entries` = ntuple entry cache folder (`config.out('entries')`)."""
+    global MC_TREE, OUT, ENTRIES
     for run in (1, 2):
         NTUPLE[run] = _need(ntuple[run], f'Run {run} ntuple')
         CALIB_CSV[run] = _need(calib_csv[run], f'Run {run} calibration CSV')
     MC_TREE = _need(mc_tree, 'MC ntuple')
-    OUT = os.path.abspath(out)
+    OUT, ENTRIES = os.path.abspath(out), os.path.abspath(entries)
     for d in (f'{OUT}/run1', f'{OUT}/run2'):
         os.makedirs(d, exist_ok=True)
 
@@ -144,8 +132,6 @@ def set_paths(ntuple, calib_csv, mc_tree, out):
 PRESELECTION = dict(nu_score=0.5, bfm_score=0.02)          # > value
 
 AV = dict(x=200.0, y=200.0, z=(0.0, 500.0))                # active volume [cm]: |x| < x, |y| < y, z inside (reco vertex)
-
-N_CORE_BUCKETS = 81                                        # core buckets k = 0 … 80 per spill
 
 MC_P = 18.936                                              # MC generator bucket spacing [ns]
 
@@ -194,7 +180,7 @@ def mc_preselected(mc):
     """Preselected MC slices in the generator spill → (truth-matched, unmatched, comb phase c); unmatched: corrected flash time set."""
     m = mc[mc['matched'].values].reset_index(drop=True)
     c, lo, hi = mc_spill(m)
-    u = mc[~mc['matched'].values & (mc['opflash_t0_corrected_ns'].values > -9000)].reset_index(drop=True)
+    u = mc[~mc['matched'].values & (mc['opflash_t0_corrected_ns'].values > NO_VALUE)].reset_index(drop=True)
     sel = lambda s: s[preselection(s) & (T_reco(s) >= lo) & (T_reco(s) < hi)].reset_index(drop=True)
     return sel(m), sel(u), c
 

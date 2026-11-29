@@ -1,11 +1,15 @@
-"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, and the TimingCalibAna ntuple constants."""
+"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, JSON input stamps, and the TimingCalibAna
+ntuple constants."""
 import hashlib
+import json
+import os
 
 import numpy as np
 import pandas as pd
 
 TREE = 'timingcalib/timingCalibTree'            # TimingCalibAna ntuple tree
 RWM_MAX_UINT64 = np.iinfo(np.uint64).max       # invalid RWM timestamp default on sbnobj develop (gen2: 0)
+NO_VALUE = -9000                               # ntuple value ≤ this = not set (TimingCalibAna default −9999), e.g. no corrected flash time
 
 
 def md5(path):
@@ -29,3 +33,17 @@ def write_csv(df, path):
             txt = np.char.replace(np.datetime_as_string(s.values.astype('datetime64[ns]'), unit='ns'), 'T', ' ')
             out[c] = np.where(s.isna().values, '', txt)
     out.to_csv(path, index=False)
+
+
+def write_stamp(path, stamp):
+    """JSON stamp of the inputs a cache or product was made from (`stamp` dict); written after the files it describes."""
+    with open(path, 'w') as f:
+        json.dump(stamp, f)
+
+
+def stamp_matches(path, stamp):
+    """True if the JSON stamp at `path` exists and equals `stamp` (compared as written: tuples → lists)."""
+    if not os.path.exists(path):
+        return False
+    with open(path) as f:
+        return json.load(f) == json.loads(json.dumps(stamp))

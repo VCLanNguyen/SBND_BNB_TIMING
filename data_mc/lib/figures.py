@@ -8,7 +8,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
-from steps import CORE_N, MC_P, c2_fold
+from common.samples import CORE_N, MC_P, c2_fold
 
 from common.style import FULL, RC, DPI
 CA = 'tab:purple'                                           # added draws (t_b', δ_TDC)

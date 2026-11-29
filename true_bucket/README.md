@@ -25,7 +25,7 @@ true_bucket/
     tables.py             tech note tables: ad_results, ad_errors_rms (LaTeX)
     paths.py              input / output paths (`set_paths`), CSV writer
   inputs/
-    traces_run{1,2}.csv   every stored trace key (run, event, ts_ns, status); `fit_row` ≥ 0 = trace of the extraction, in fit order
+    traces_run{1,2}.csv   every stored trace key (run, event, ts_ns, status); `fit_row` ≥ 0 = trace of the extraction, in fit order; every reader of the store takes these keys only (`paths.trace_list`)
 ```
 
 ## Inputs, setup, run
@@ -33,14 +33,14 @@ true_bucket/
 Root README: raw-trace stores (`config.AD_STORE`), calibration CSVs (`config.CALIB_CSV`, from `calibration/`), data and MC ntuples (`config.NTUPLE`, `config.MC_TREE`, s² tune only), run order, time and memory.
 
 - Shipped with the repo: `inputs/traces_run{1,2}.csv` (which traces the extraction fits, and in which order: the order sets the bootstrap)
-- SBND inputs: the β range 1.8-2.4 (`AD_B_COND` in `lib/ad_response.py`) and the s² of AD config 2.1 (`AD_B_S2_CONFIGS`), tuned in `errors.ipynb` (`s2_tune` in `lib/extraction.py`, inputs `lib/s2_inputs.py`) on the Sec. 8 SBND data (preselection + data bias correction) and MC; its error range = the lowest / highest per-segment s²
+- SBND inputs: the β range 1.8-2.4 (`AD_B_COND` in `lib/ad_response.py`; a fixed constant, from the β of b tuned on SBND data: `AD_B_MIN`) and the s² of AD config 2.1 (`AD_B_S2_CONFIGS`), tuned in `errors.ipynb` (`s2_tune` in `lib/extraction.py`, inputs `lib/s2_inputs.py`) on the Sec. 8 SBND data (preselection + data bias correction) and MC; its error range = the lowest / highest per-segment s²
 - Outputs go to `OUT_DIR/true_bucket/`:
 
 | Notebook | Writes |
 |---|---|
 | `fetch_traces` (optional) | `AD_STORE` (missing keys only) |
 | `trace_fits` | `run{1,2}/trace_fits.csv`, `trace_buckets.npz` |
-| `true_bucket` | caches (`ad_term.npz`, `end_of_spill.npz`, `corrected_histograms.npz`, `true_bucket_fits.pkl`: b before s²) |
+| `true_bucket` | caches (`ad_term.npz`, `end_of_spill.npz`, `corrected_histograms.npz`, `true_bucket_fits.pkl`: b before s²) + their input stamp `true_bucket_inputs.json` |
 | `errors` | s² tune → `true_bucket_density.npz`; `true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz`, `errors_progress.log` |
 | `results` | `figures/ad_results.png`, `tables/table_ad_results.tex`, `tables/tables_ad_errors.tex` |
 | `figures` | `figures/ad_*.png` |
@@ -48,12 +48,12 @@ Root README: raw-trace stores (`config.AD_STORE`), calibration CSVs (`config.CAL
 
 ## Outputs
 
-- `true_bucket_density.npz`: per segment (`<run>|<seg>|tt`, `ff`, `P`): b on a fine grid (`tt` [ns] from the mode, `ff` normalised to 1), bunch period P [ns]
+- `true_bucket_density.npz`: per segment (`<run>|<seg>|tt`, `ff`, `P`): b on a fine grid (`tt` [ns] from the mode, `ff` normalised to 1), bunch period P [ns] = median `period` of the segment's chunks with AD traces (`extraction_inputs.select_chunks`, `common.segments.period`; Sec. 8 uses all its fitted chunks)
 - `true_bucket.csv`: one row per segment:
 
 | Column | Meaning |
 |---|---|
-| `run`, `seg`, `ad_config`, `head_first` | segment, its AD config (1.1, 1.3, 2.1, 2.2), first bucket of the head group (1-based: 6 = bucket k = 5) |
+| `run`, `seg`, `ad_config`, `head_first` | segment, its AD config (1.1, 1.3, 2.1, 2.2), first bucket k of the head group (k = 0 … 80) |
 | `sl`, `sr`, `bl`, `br` | shape of b: σL, σR [ns], βL, βR (agg2 fitted to the mixture) |
 | `rms`, `rms_left`, `rms_right` | RMS of b, and per side [ns] |
 | `side_L`, `side_R`, `LmR` | side RMS about the mean [ns], 2 × left − 2 × right semi-variance [ns²] |
@@ -67,11 +67,11 @@ Root README: raw-trace stores (`config.AD_STORE`), calibration CSVs (`config.CAL
 - `true_bucket_cov.npz`: `keys` (run|seg), `<value>` = cross-segment covariance, `<value>|rho|<group>` = correlation per error group
 - `true_bucket_variants.npz`: per segment (`<run>|<seg>|<name>`), b of every error variant on one grid `tt` (agg2 shape of its σL, σR, βL, βR, mode at 0): `ref`, `var` + `var_group` (extraction choices, s²), `boot` (bootstrap), `slc` + `slc_frac` (time slices); the Sec. 8 MC error band from b reads it
 
-Caches of `true_bucket` (read again by `errors` and `figures`; delete to rebuild; b of AD config 2.1 before s²):
+Caches of `true_bucket` (read again by `errors` and `figures`, which raise when their stamp `true_bucket_inputs.json` (calibration CSV md5, trace stores, trace list and Step 1 fits) differs from the current inputs; rerun `true_bucket` to rebuild; b of AD config 2.1 before s²):
 
 | File | What | Step |
 |---|---|---|
-| `ad_term.npz` | end-of-spill probes per AD config: b-free cable round-trip transfer from every stored trace | 2 |
+| `ad_term.npz` | end-of-spill probes per AD config: b-free cable round-trip transfer from the listed traces | 2 |
 | `end_of_spill.npz` | mean trace after the last bucket per AD config: the short reflection is fitted on it | 2 |
 | `corrected_histograms.npz` | per-bucket histograms of the reflection-corrected traces per segment: input of the forward fit | 2 |
 | `true_bucket_fits.pkl` | 1 MΩ kernel H, taps and group fits | 4-5 |
