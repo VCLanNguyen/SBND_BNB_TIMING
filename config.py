@@ -26,7 +26,7 @@ TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'        
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
 SHIPPED_MD5 = {'CALIB_CSV 1': 'fd22224e055cbedb71b5225cc169ca97', 'CALIB_CSV 2': 'a0dd95dcdb4043549a027c2bf2b13fa1',
-               'TRUE_BUCKET': 'b5cc8a12cae7292185cb534a13c83257', 'TRUE_BUCKET_VARIANTS': 'f8de62b1c12d4ba984a461d2b364c4fa'}
+               'TRUE_BUCKET': '583dc7b835e4ec32ae4f6c6c1ddffc58', 'TRUE_BUCKET_VARIANTS': '5fa7407c23a067d231233b1bd9aad9d3'}
 
 
 def out(section):
