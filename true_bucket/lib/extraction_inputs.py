@@ -3,8 +3,10 @@
 - Calibration CSV (`calibration/` output, one per run): one row per time chunk (start, end, period, segment number, segment status, skip reason)
 - Segment number → key: the calibration run registries (`calibration/lib/event_timestamps_run{1,2}.py` `SEGMENT_KEY`); the extraction uses the stable
   segments `common.segments.SEGMENTS` (Run 1 Before Rotation B is unstable)
-- A trace enters a segment if it is good (`qc`), unclipped, in the segment's AD config (the config of most of its traces; never a clipped one,
-  `common.ad_configs.AD_CLIPPED`) and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
+- `good_traces`: the one trace cut of every AD comparison (extraction and `sbnd_vs_ad.ipynb`): good (`qc`), unclipped, a known AD config that is not
+  clipped (`common.ad_configs.AD_CLIPPED`); a chunk counts with ≥ `MIN_AD` such traces
+- A trace enters a segment if it passes `good_traces`, is in the segment's AD config (the config of most of its traces) and inside one of its time
+  chunks, and the chunk has ≥ `MIN_AD` such traces
 """
 
 import numpy as np
@@ -38,14 +40,20 @@ def load_calibration_run(run):
     return db
 
 
+def good_traces(f):
+    """Step 1 fits (`paths.read_fits`) usable by every AD comparison → copy of the rows that are good (`qc`), have ≤ `AD_MAX_CLIPPED` clipped samples
+    and a known, unclipped AD config, with column `config`."""
+    f = f.assign(config=ad_config(f['ts']))
+    return f[(f['qc'] == 'good') & (f['n_clipped'] <= AD_MAX_CLIPPED) & ~f['config'].isin(AD_CLIPPED + ('',))].copy()
+
+
 def select_chunks(run, ad_only=True):
     """{key: dict(sel = chunk rows, ad = good unclipped trace fits of the segment's AD config with `chunk`, P = `common.segments.period` of `sel`)}
     for the run's segments; `ad_only`: only chunks with ≥ `MIN_AD` traces. `ad['i']` = row of the trace in the Step 1 fits (and bucket npz)."""
     db = load_calibration_run(run)
     f = paths.read_fits(run)
     f['i'] = np.arange(len(f))     # row order = buckets npz
-    f['config'] = ad_config(f['ts'])
-    f = f[(f['qc'] == 'good') & (f['n_clipped'] <= AD_MAX_CLIPPED) & ~f['config'].isin(AD_CLIPPED + ('',))].copy()
+    f = good_traces(f)
     out = {}
     for r_, seg in SEGMENTS:
         if r_ != run:
