@@ -600,11 +600,11 @@ def ad_term_products(path):
     for run in (1, 2):
         lst = paths.trace_list(run)
         keys = set(zip(lst['run'], lst['event'], lst['ts_ns']))
-        n_listed = 0
+        found = set()
         for fn in sorted(glob.glob(f'{paths.STORE[run]}/run_*.npz')):
             with np.load(fn) as z:
                 listed = np.array([k in keys for k in zip(z['run'], z['event'], z['ts_ns'])], bool)
-                n_listed += int(listed.sum())
+                found.update(k for k, ok in zip(zip(z['run'], z['event'], z['ts_ns']), listed) if ok)
                 cfgs = ad_config(pd.to_datetime(z['clock_ms'].astype(np.int64), unit='ms'))      # record time
                 for i in np.where((z['status'] == 1) & listed)[0]:
                     r = _term_trace(z['samples'][i], z['trailer'][i]) if cfgs[i] else None
@@ -612,8 +612,8 @@ def ad_term_products(path):
                     if r is not None:
                         for name, v in zip(('psd', 'vper', 'S', 'R', 'P'), r):
                             acc.setdefault((cfg, name), []).append(v)
-        if n_listed != len(keys):
-            raise ValueError(f'Run {run}: {len(keys) - n_listed} listed traces missing from {paths.STORE[run]} -- run fetch_traces.ipynb')
+        if len(found) != len(keys):
+            raise ValueError(f'Run {run}: {len(keys) - len(found)} listed traces missing from {paths.STORE[run]} -- run fetch_traces.ipynb')
     np.savez_compressed(path, U=TERM_U, f=np.fft.rfftfreq(at.BASELINE_SAMPLES, BIN_NS),
                         **{f'{cfg}|{name}': np.array(v, np.float32 if name in ('psd', 'S', 'R') else float) for (cfg, name), v in acc.items()})
 
