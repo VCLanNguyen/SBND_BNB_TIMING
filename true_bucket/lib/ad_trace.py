@@ -294,7 +294,8 @@ def fit_trace(samples, trailer, model='sym'):
     - `model`: per-bucket shape for the positions ('sym' | 'asym'); the stacked buckets are fit with both
     - RuntimeError if the trailer sample interval is not `SAMPLE_NS` (`sample_ns`)
     """
-    t = np.arange(len(samples)) * sample_ns(trailer)
+    dt_ns = sample_ns(trailer)
+    t = np.arange(len(samples)) * dt_ns
     y = samples.astype(float)
     s = y - np.median(y[:BASELINE_SAMPLES])
     rms = y[:BASELINE_SAMPLES].std()
