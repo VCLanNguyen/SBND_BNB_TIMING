@@ -25,8 +25,8 @@ TRUE_BUCKET = f'{OUT_DIR}/true_bucket/true_bucket_density.npz'                  
 TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'                           # Sec. 7 → Sec. 8 (MC error band from b)
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
-SHIPPED_MD5 = {'CALIB_CSV 1': '453ec593118348123679625110a22eda', 'CALIB_CSV 2': '4df0b9da6c8441507e68dcb96362e6b0',
-               'TRUE_BUCKET': '0b42b67db25a28bd40d39e91df019cdc', 'TRUE_BUCKET_VARIANTS': 'cb2799c801445d4937144d12df84dbc2'}
+SHIPPED_MD5 = {'CALIB_CSV 1': 'fd22224e055cbedb71b5225cc169ca97', 'CALIB_CSV 2': 'a0dd95dcdb4043549a027c2bf2b13fa1',
+               'TRUE_BUCKET': 'b5cc8a12cae7292185cb534a13c83257', 'TRUE_BUCKET_VARIANTS': 'f8de62b1c12d4ba984a461d2b364c4fa'}
 
 
 def out(section):
