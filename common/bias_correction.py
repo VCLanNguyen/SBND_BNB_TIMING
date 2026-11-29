@@ -21,7 +21,7 @@ RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_
 RAW_PLOT = {'cy': 'bfm_charge_center_y', 'cz': 'bfm_charge_center_z', 'cwy': 'bfm_charge_width_y', 'cwz': 'bfm_charge_width_z',
             'score': 'bfm_score', 'chi2': 'bfm_chi2'}   # distributions only
 
-assert set(entries.CORR_COLS) == set(RAW.values()) | {'flash_tpc'}, 'common/entries.py CORR_COLS != RAW columns + flash_tpc'
+assert set(entries.CORR_COLS) == (set(RAW.values()) - set(entries.PRESEL_COLS)) | {'flash_tpc'}, 'common/entries.py CORR_COLS != RAW columns (vertex: PRESEL_COLS) + flash_tpc'
 assert set(entries.PLOT_COLS) | {'bfm_score'} == set(RAW_PLOT.values()), 'common/entries.py PLOT_COLS + bfm_score != RAW_PLOT columns'
 
 PP_MISSING = 1e6                            # propagation time ≥ this = missing (as a value ≤ `common.io.NO_VALUE`)
