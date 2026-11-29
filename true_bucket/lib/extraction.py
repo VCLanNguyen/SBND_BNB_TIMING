@@ -616,16 +616,19 @@ def s2_ad_weights(fits, boot, keys):
 
 def with_s2(ctx, fits, boot_pre, s2):
     """Tuned s² applied: context (`ctx['S2']`, default of `tb_fits`), fits (b = before-s² b ⊗ G(s²)) and bootstrap values of the AD configs in `AD_B_S2_CONFIGS`
-    → (fits, bootstrap {key: array [n_boot, `TB_SAVE_PARS`]})."""
+    → (fits, bootstrap {key: array [n_boot, `TB_SAVE_PARS`]} of those AD configs, bootstrap b {key: [dict(tt, ff) per resample]} of every segment)."""
     ctx['S2'] = s2
-    F, B = dict(fits), {}
+    F, B, D = dict(fits), {}, {}
     for k in ctx['keys']:
         if str(ctx['DSF'][k]['grp_config'][0]) not in AD_B_S2_CONFIGS:
+            D[k] = [dict(tt=m['tt'], ff=m['ff']) for m in boot_pre[k]]
             continue
         P = ctx['DSF'][k]['P']
         F[k] = dict(fits[k], mix=b_smear(fits[k]['mix_ad'], s2, P), s2=s2)
-        B[k] = np.array([[tb_values(b_smear(m, s2, P))[p] for p in TB_SAVE_PARS] for m in boot_pre[k]])
-    return F, B
+        ms = [b_smear(m, s2, P) for m in boot_pre[k]]
+        B[k] = np.array([[tb_values(m)[p] for p in TB_SAVE_PARS] for m in ms])
+        D[k] = [dict(tt=m['tt'], ff=m['ff']) for m in ms]
+    return F, B, D
 
 
 # ---------------- s² tune (AD config 2.1 width) ----------------
@@ -725,7 +728,8 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
       a variant whose b is already wider than the SBND data allow at s² = 0 (`s2_tune` `too_wide`) is taken at s² = 0 (`s2_floor`); other failed retunes are left out;
       reflection (`traces` = `segment_traces`, `rmod` = `reflection_models`): `TB_RFL_VAR` on every AD config at once, histograms with positions refit, then H and taps refit (`tb_context`)
     - time: `n_slices` chunk slices per segment, s² = the tuned s² of the context (no retune); bootstrap and ripple: separate (`tb_bootstrap`, `tb_ripple_closure`)
-    → dict(nominal (tune), ref {key: values}, variants [dict(group, name, side, s2, s2_ok, s2_floor, vals {key: values}, pins {key: [pins per group]}, start {key: bool})], slc)"""
+    → dict(nominal (tune), ref {key: values}, ref_b {key: b (tt, ff)}, variants [dict(group, name, side, s2, s2_ok, s2_floor, vals {key: values}, b {key: b},
+    pins {key: [pins per group]}, start {key: bool})], slc {key: [values + traces, frac, b]}); b = the mixture density at the variant's s² (`b_smear`)"""
     keys = ctx['keys']
     DSF, HEAD, RRF, H1MF = ctx['DSF'], ctx['HEAD'], ctx['RRF'], ctx['H1MF']
     q0 = {k: [g['q'] for g in fits[k]['fg']] for k in keys}
@@ -737,11 +741,13 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         return s2_tune({k: F[k]['mix_ad'] for k in keys}, s2in, smeared)
 
     def values(F, s2):
-        return {k: (tb_values(b_smear(F[k]['mix_ad'], s2, P[k])) if np.isfinite(s2) else {p: np.nan for p in TB_SAVE_PARS}) if k in smeared
-                else tb_values(F[k]['mix_ad']) for k in keys}
+        # (values {key: `TB_SAVE_PARS`}, b {key: dict(tt, ff)}) at s2 (smeared segments; NaN / None if s2 is not finite)
+        mix = {k: (b_smear(F[k]['mix_ad'], s2, P[k]) if np.isfinite(s2) else None) if k in smeared else F[k]['mix_ad'] for k in keys}
+        return ({k: tb_values(m) if m is not None else {p: np.nan for p in TB_SAVE_PARS} for k, m in mix.items()},
+                {k: dict(tt=m['tt'], ff=m['ff']) if m is not None else None for k, m in mix.items()})
 
     nom = tune(fits)
-    ref = values(fits, nom['s2'])
+    ref, ref_b = values(fits, nom['s2'])
     out = []
 
     def record(group, name, F, side=None, s2=None):
@@ -749,7 +755,8 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         floor = tn['too_wide']
         if floor:
             tn = dict(tn, s2=0.0, ok=True)
-        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], s2_floor=floor, vals=values(F, tn['s2']),
+        vals, b = values(F, tn['s2'])
+        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], s2_floor=floor, vals=vals, b=b,
                         pins={k: [g['pins'] for g in F[k]['fg']] for k in keys}, start={k: any(g.get('start_flag', False) for g in F[k]['fg']) for k in keys}))
         log(f"{group}: {name}: s² {tn['s2']:.4f}" + (' (b wider than the SBND data at s² = 0: taken at s² = 0)' if floor else '' if tn['ok'] else ' (tune FAILED)')
             + ' | Δrms ' + ' '.join(f"{k[1]} {out[-1]['vals'][k]['rms'] - ref[k]['rms']:+.4f}" for k in keys))
@@ -816,10 +823,10 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         for part in np.array_split(np.unique(ch), n_slices):
             idx = np.where(np.isin(ch, part))[0]
             wt = np.nansum(amp[idx], 0)
-            v = tb_values(tb_fits(ctx, k, d=_tb_group(DSF[k], prof, idx), wt=wt / wt.sum(), q0=q0[k])['mix'])
-            slc[k].append(dict(v, traces=len(idx), frac=len(idx) / len(ch)))
+            m = tb_fits(ctx, k, d=_tb_group(DSF[k], prof, idx), wt=wt / wt.sum(), q0=q0[k])['mix']
+            slc[k].append(dict(tb_values(m), traces=len(idx), frac=len(idx) / len(ch), b=dict(tt=m['tt'], ff=m['ff'])))
     log('time slices done')
-    return dict(nominal=nom, ref=ref, variants=out, slc=slc, nominal_pins={k: [g['pins'] for g in fits[k]['fg']] for k in keys})
+    return dict(nominal=nom, ref=ref, ref_b=ref_b, variants=out, slc=slc, nominal_pins={k: [g['pins'] for g in fits[k]['fg']] for k in keys})
 
 
 def tb_ripple_closure(ctx, fits, n_donor=TB_RIPPLE_DONORS, seed=11):
