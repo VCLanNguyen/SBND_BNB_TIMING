@@ -19,7 +19,7 @@ Each section folder has its own README: notebooks, outputs, tech note figures an
    python3.10 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
    ```
    For the exact tech note environment, install `requirements-lock.txt` instead.
-2. Copy the inputs from `/pnfs/sbnd/persistent/users/lnguyen/RWM_Calibration/` to a local disk:
+2. Copy the inputs from `/pnfs/sbnd/persistent/users/lnguyen/SBND_BNB_TIMING/` to a local disk:
    - **Ntuples:** SBND data and MC, made with the [`TimingCalibAna`](https://github.com/SBNSoftware/sbndcode/tree/lnguyen/timing_calibration_module/sbndcode/TimingCalib) module on production release `v10_14_02_10`. For another release, make new ntuples with this module.
    - **Raw RWM traces:** the AD RWM waveforms of BNB spills, fetched from IFBeam. Untar the two files.
 3. In `config.py`, under "Set these paths", set `DATA_NTUPLE`, `MC_NTUPLE` and `AD_STORE`. Outputs go to `OUT_DIR`.

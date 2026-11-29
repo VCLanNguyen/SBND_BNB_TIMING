@@ -13,8 +13,8 @@ Tech note section "How to Reproduce the Extraction", part 1 "Input Raw RWM Trace
 
   | Shipped copy | `config.py` | md5 |
   |---|---|---|
-  | `run1_rwm_traces.tar` | `AD_STORE[1]` | `2d9e7ea3e666b0c9f032e629f15a4005` |
-  | `run2_rwm_traces.tar` | `AD_STORE[2]` | `89a42ff9b8e71f43f2d966c4cd594a8a` |
+  | `run1_rwm_traces.tar` | `AD_STORE[1]` | `599059f3c94290d6a304d038d15e03a0` |
+  | `run2_rwm_traces.tar` | `AD_STORE[2]` | `5dd7460269abc398d54c164d8acd9fdc` |
 - **To change:** a new trace store needs new trace lists with the same columns:
 
   | Column | Meaning |
@@ -64,8 +64,8 @@ Tech note section "Extraction Steps", Step 6 items 2 and 3. Tunes s² on SBND da
 
   | File | Shipped copy | md5 |
   |---|---|---|
-  | `true_bucket_density.npz` | `true_bucket_density.npz` | `f3c0f4566234110a3ae47168ac60f6f1` |
-  | `true_bucket_variants.npz` | `true_bucket_variants.npz` | `40d833252ddd1a86b21590f39b835541` |
+  | `true_bucket_density.npz` | `true_bucket_density.npz` | `fbf078ee58ed2ad518e5256e15c1cf6f` |
+  | `true_bucket_variants.npz` | `true_bucket_variants.npz` | `3393b07429ebc55424cfd270b344e28c` |
 
 ### `true_bucket_density.npz`
 
