@@ -47,7 +47,7 @@ def set_paths(store=None, calib=None, out=None, trace_list=None, create_store=Fa
                 raise FileNotFoundError(f'Run {run} trace store: parent folder of {p!r} missing -- set AD_STORE in config.py')
             os.makedirs(p, exist_ok=True)
         elif not os.path.isdir(p):
-            raise FileNotFoundError(f'Run {run} trace store not found: {p!r} -- set AD_STORE in config.py (README: Inputs)')
+            raise FileNotFoundError(f'Run {run} trace store not found: {p!r} -- set AD_STORE in config.py (true_bucket/README.md)')
         STORE[run] = os.path.abspath(p)
     if out:
         OUT = os.path.abspath(out)

@@ -5,7 +5,7 @@ cache per run shared by the calibration (`calibration/`), the s² tune (`true_bu
 - `load`: requested `COLUMNS` of the entries + `uncalib_time_ns` (time at the detector front face, the time the calibration corrects) + `ts` (event time)
 - `T_reco`: the one formula of the time at the detector front face, flash time − ν time of flight (data: `uncalib_time_ns`; MC: `samples`)
 - Cache: `<folder>/run<N>/entries.npz` (one uncompressed array per `COLUMNS` branch, read per column) + `entries.json` (`common.io.file_stamp` of the
-  ntuple + columns); rebuilt when the stamp differs; after editing this module, delete the cache (README: Run)
+  ntuple + columns); rebuilt when the stamp differs; after editing this module, delete the cache (section READMEs, Reruns)
 """
 import os
 

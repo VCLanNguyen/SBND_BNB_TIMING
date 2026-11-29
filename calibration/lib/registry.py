@@ -21,7 +21,7 @@ def check_covered(runs, covered, name):
     out = sorted({int(r) for r in runs if not covered[0] <= r <= covered[1]})
     if out:
         raise ValueError(f'{name}: runs {out[:5]}{" …" if len(out) > 5 else ""} outside the registry runs {covered[0]}-{covered[1]} -- '
-                         'add their beam conditions, splits and segment windows to the registry first (calibration/README: Changing the calibration)')
+                         'add their beam conditions, splits and segment windows to the registry first (calibration/README.md)')
 
 
 def segment_key(segments):

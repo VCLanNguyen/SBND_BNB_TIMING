@@ -2,7 +2,7 @@ output/
 .venv/
 __pycache__/
 .ipynb_checkpoints/
-# inputs (README: Inputs) never go into the repo
+# inputs (section READMEs) never go into the repo
 *.root
 *.tar
 *_rwm_traces/

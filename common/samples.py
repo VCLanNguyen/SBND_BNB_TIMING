@@ -21,11 +21,11 @@ from common.fit_primitives import N_CORE_BUCKETS
 from common.io import NO_VALUE, TREE, atomic, clear_stamp, file_stamp, md5, stamp_matches, write_stamp
 from common.segments import check_registry, period
 
-NTUPLE = {1: None, 2: None}     # data ntuple per run
+DATA_NTUPLE = {1: None, 2: None}     # data ntuple per run
 
 CALIB_CSV = {1: None, 2: None}  # calibration CSV per run (`calibration/` output)
 
-MC_TREE = None                  # MC module ntuple
+MC_NTUPLE = None                  # MC module ntuple
 OUT = None                      # applied-calibration cache folder (`set_paths`): OUT/run{1,2}/data_entries.pkl
 ENTRIES = None                  # ntuple entry cache folder (`set_paths`, `common/entries.py`)
 
@@ -75,9 +75,9 @@ def data_entries(run, rebuild=False):
     - `segment` (CSV `segment` of the chunk), `bucket_index` = `calib_bucket` − `window_offset` (core buckets 0 … 80, edge −2, −1 / 81, 82)
     - Raises if the entries per chunk differ from the CSV `entries` (CSV made from another ntuple)
     """
-    e = entries.load(NTUPLE[run], KEY + PRESEL_COLS + CORR_COLS + PLOT_COLS + ['opflash_t0_corrected_ns'], ENTRIES, run)
+    e = entries.load(DATA_NTUPLE[run], KEY + PRESEL_COLS + CORR_COLS + PLOT_COLS + ['opflash_t0_corrected_ns'], ENTRIES, run)
     p = f'{OUT}/run{run}/data_entries.pkl'
-    stamp = dict(csv_md5=md5(CALIB_CSV[run]), ntuple=file_stamp(NTUPLE[run]), n=len(e))
+    stamp = dict(csv_md5=md5(CALIB_CSV[run]), ntuple=file_stamp(DATA_NTUPLE[run]), n=len(e))
     if rebuild or not (os.path.exists(p) and stamp_matches(p[:-4] + '.json', stamp)):
         clear_stamp(p[:-4] + '.json')
         stacking, _, _ = calib_repo()
@@ -86,7 +86,7 @@ def data_entries(run, rebuild=False):
         n = pd.Series(a['calib_chunk'].values).value_counts().reindex(db.index, fill_value=0)
         bad = n.index[n.values != db['entries'].values]
         if len(bad):
-            raise ValueError(f'{CALIB_CSV[run]}: entries per time chunk differ from the ntuple {NTUPLE[run]} in {len(bad)} chunks (first: CSV row {bad[0]}) '
+            raise ValueError(f'{CALIB_CSV[run]}: entries per time chunk differ from the ntuple {DATA_NTUPLE[run]} in {len(bad)} chunks (first: CSV row {bad[0]}) '
                              '-- calibration CSV made from another ntuple: rerun calibration/calibration.ipynb')
         ok = a['calib_chunk'].values >= 0
         a['segment'] = pd.array(np.where(ok, db['segment'].reindex(a['calib_chunk']).values, pd.NA), dtype='Int64')
@@ -126,7 +126,7 @@ MC_COLS = list(dict.fromkeys(KEY + ['corr_flash_status', 'tmatch_index', 'tmatch
 def mc_slices():
     """MC slices with a corrected flash (`corr_flash_status` 0, as the data), first row per `KEY` (as the data): `MC_COLS`, `matched` = valid truth
     match (`tmatch_index` ≥ 0; truth columns valid only there); no offset is added to the unmatched slices."""
-    m = uproot.open(MC_TREE)[TREE].arrays(MC_COLS, library='pd')
+    m = uproot.open(MC_NTUPLE)[TREE].arrays(MC_COLS, library='pd')
     m = m[m['corr_flash_status'] == 0].drop(columns='corr_flash_status').drop_duplicates(KEY).reset_index(drop=True)
     m['matched'] = m['tmatch_index'] >= 0
     return m
@@ -135,11 +135,11 @@ def mc_slices():
 def set_paths(ntuple, calib_csv, mc_tree, out, entries):
     """Input paths (files on a POSIX path: local disk or a mounted Fermilab area; never written to), `out` = applied-calibration cache folder
     (creates `out/run1`, `out/run2`), `entries` = ntuple entry cache folder (`config.out('entries')`)."""
-    global MC_TREE, OUT, ENTRIES
+    global MC_NTUPLE, OUT, ENTRIES
     for run in (1, 2):
-        NTUPLE[run] = need(ntuple[run], f'Run {run} ntuple')
+        DATA_NTUPLE[run] = need(ntuple[run], f'Run {run} ntuple')
         CALIB_CSV[run] = need(calib_csv[run], f'Run {run} calibration CSV')
-    MC_TREE = need(mc_tree, 'MC ntuple')
+    MC_NTUPLE = need(mc_tree, 'MC ntuple')
     OUT, ENTRIES = os.path.abspath(out), os.path.abspath(entries)
     for d in (f'{OUT}/run1', f'{OUT}/run2'):
         os.makedirs(d, exist_ok=True)

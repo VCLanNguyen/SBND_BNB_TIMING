@@ -45,8 +45,8 @@ def stamp_path(name):
 
 def input_stamp():
     """Inputs of the correction (as the data entry cache): calibration CSV md5 per run, `file_stamp` of the ntuple per run and of the MC ntuple."""
-    return dict(csv_md5=[md5(samples.CALIB_CSV[r]) for r in (1, 2)], ntuple=[file_stamp(samples.NTUPLE[r]) for r in (1, 2)],
-                mc_tree=file_stamp(samples.MC_TREE))
+    return dict(csv_md5=[md5(samples.CALIB_CSV[r]) for r in (1, 2)], ntuple=[file_stamp(samples.DATA_NTUPLE[r]) for r in (1, 2)],
+                mc_tree=file_stamp(samples.MC_NTUPLE))
 
 
 def values(df, plot=False):

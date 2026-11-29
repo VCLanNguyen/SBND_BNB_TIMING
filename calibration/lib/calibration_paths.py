@@ -18,7 +18,7 @@ def set_paths(ntuple, out, entries):
     global OUT, ENTRIES
     for run, p in ntuple.items():
         if not p or not os.path.isfile(p):
-            raise FileNotFoundError(f'Run {run} ntuple not found: {p!r} -- set NTUPLE in config.py')
+            raise FileNotFoundError(f'Run {run} ntuple not found: {p!r} -- set DATA_NTUPLE in config.py')
         RAW_TREE[run] = os.path.abspath(p)
     OUT, ENTRIES = os.path.abspath(out), os.path.abspath(entries)
     for run in (1, 2):
