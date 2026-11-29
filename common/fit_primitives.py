@@ -3,6 +3,7 @@
 - Line and Gaussian models, bucket finding on a histogram or trace (`find_dynamic_buckets`), windowed Gaussian and asymmetric Gaussian fits
 - Period line terms (`line_terms`), the bucket-0 unwrap (`unwrap_bucket0`) and the fixed bucket frame over time chunks / traces (`add_window_offset`)
 - `N_CORE_BUCKETS`: filled (core) buckets per spill, k = 0 … 80 (84 RF buckets, 3 empty for the notch); `EDGE_MAX_BUCKETS` edge buckets per side
+- Shared fit settings of the SBND chunk fits and the RWM trace fits: `SIGMA_WINDOW`, bucket guards `MAX_POS_ERR`, `MAX_SIGMA`, `EDGE_MAX_SHIFT`
 """
 import numpy as np
 import pandas as pd
@@ -11,6 +12,10 @@ from scipy.signal import find_peaks
 
 N_CORE_BUCKETS = 81                 # core buckets per spill (SBND data, RWM traces)
 EDGE_MAX_BUCKETS = 2                # partly filled edge buckets fitted per side of the core (SBND data, RWM traces)
+SIGMA_WINDOW = 3                    # stacked buckets: σ and skewness in ±3σ (SBND chunk fits, RWM trace fits; compared chunk by chunk)
+MAX_POS_ERR = 5.0                   # bucket fit guards: position error [ns] ≤ this, σ [ns] ≤ `MAX_SIGMA` (SBND data, RWM traces)
+MAX_SIGMA = 5.0
+EDGE_MAX_SHIFT = 0.3                # edge bucket centre within ± this × period of the period line (SBND data, RWM traces)
 
 
 def linear(x, m, b):

@@ -1,7 +1,7 @@
 """File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, JSON input stamps, atomic writes, and the
 TimingCalibAna ntuple constants.
 
-- Stamp convention: a file input = `file_stamp` (path, mtime, size); a product read from another section = its md5 as well
+- Stamp convention: a file input = `file_stamp` (path, mtime, size); a product read from another section = its md5 instead
 - A cache or product is written to a temporary file and renamed (`atomic`); its stamp is removed before (`clear_stamp`) and written after it
   (`write_stamp`): a crash leaves no valid-looking stamp
 """
@@ -16,6 +16,10 @@ import pandas as pd
 TREE = 'timingcalib/timingCalibTree'            # TimingCalibAna ntuple tree
 RWM_MAX_UINT64 = np.iinfo(np.uint64).max       # invalid RWM timestamp default on sbnobj develop (gen2: 0)
 NO_VALUE = -9000                               # ntuple value ≤ this = not set (TimingCalibAna default −9999), e.g. no corrected flash time
+
+DENS_ID_KEY = '_dens_id'                        # key in true_bucket_density.npz + true_bucket_variants.npz: md5 of the density arrays (written by
+                                                # true_bucket/errors.ipynb, compared by data_mc/)
+ERRORS_STAMP = 'errors_inputs.json'             # stamp of the true_bucket/errors.ipynb products, next to them (true_bucket/lib/paths.py, data_mc/lib/inputs.py)
 
 
 def md5(path):

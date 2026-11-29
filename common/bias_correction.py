@@ -3,9 +3,10 @@ and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/l
 
 - Variables: `values` (ntuple columns `RAW` → the correction variables, log₁₀ where `LOG`)
 - `folder`: `samples.OUT/bias_correction`; `read`: the correction CSVs, checked against their stamp `stamp_path` (`input_stamp`: the inputs they were fitted on);
-  `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
+  `shift`: the correction per slice; `corrector`: Step C2 times → corrected times; `tune_stamp`: the inputs of the s² tune (`true_bucket/errors.ipynb` stamp)
 - `data_rows`: the data slices of one segment (preselected, 81 core buckets)
 """
+import os
 
 import numpy as np
 import pandas as pd
@@ -109,8 +110,17 @@ def shift(tab, off, V, grp, seg):
 
 
 def fit_md5(name):
-    """md5 of the correction CSVs of `name` (blocks, offsets): which correction a product was made with (`true_bucket/errors.ipynb` stamp)."""
+    """md5 of the correction CSVs of `name` (blocks, offsets): which correction a product was made with (`tune_stamp`)."""
     return {f: md5(f'{folder()}/{name}_{f}.csv') for f in ('blocks', 'offsets')}
+
+
+def tune_stamp():
+    """Inputs of the s² tune of `true_bucket/errors.ipynb` for the current `samples.set_paths`: `input_stamp` (calibration CSVs, ntuples, MC
+    ntuple) + `fit_md5('data')`; stored in its stamp and compared by `true_bucket/results`, `figures` and `data_mc/` (raises if the data
+    correction is missing)."""
+    if not all(os.path.exists(f'{folder()}/data_{f}.csv') for f in ('blocks', 'offsets')):
+        raise RuntimeError(f'{folder()}: data bias correction missing -- run data_mc/bias_correction.ipynb')
+    return dict(inputs=input_stamp(), data_correction=fit_md5('data'))
 
 
 def read(name):

@@ -14,11 +14,10 @@ from scipy.stats import poisson
 import calibration_paths as paths
 from common import entries
 from common.segments import chunk_mask
-from common.fit_primitives import (EDGE_MAX_BUCKETS, N_CORE_BUCKETS, linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
+from common.fit_primitives import (EDGE_MAX_BUCKETS, EDGE_MAX_SHIFT, MAX_POS_ERR, MAX_SIGMA, N_CORE_BUCKETS, SIGMA_WINDOW, linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
                                      line_terms, add_window_offset)
 
 # fit config
-SIGMA_FIT_WINDOW = 3          # chunk σ and skewness: core window ±3σ, as the RWM trace fits (`ad_trace.WINDOW_SIGMA`), compared chunk by chunk
 PERIOD_WEIGHTED = True
 POISSON_WEIGHT = True         # per-bucket fits (Steps 3, 5) and the stacked-bunch fits of σ and skewness (`fit_stacked_bunch`)
 
@@ -37,7 +36,7 @@ def load_entries(run):
 
 def fit_edge_buckets(hist, centers, positions, line, H, window=8, poisson_weight=False,
                      max_buckets=EDGE_MAX_BUCKETS, max_pvalue=EDGE_MAX_PVALUE, sig_half=EDGE_SIG_HALF,
-                     max_chi2ndof=20, max_pos_err=5, max_sigma=5, max_shift=0.3):
+                     max_chi2ndof=20, max_pos_err=MAX_POS_ERR, max_sigma=MAX_SIGMA, max_shift=EDGE_MAX_SHIFT):
     """Partly filled buckets just outside the core window → dict of `EDGE_KEYS` lists, in bucket-index order (empty if none).
     - Candidate bucket indices k = −1, −2 … / n, n + 1 … (fit-index frame, n = len(`positions`)) at the period line `line` = (period, `line0` = value at
       fit index 0)
@@ -145,7 +144,7 @@ def _fit_fixed_H_windowed(x, y, fixed_H, window_sigma, poisson_weight=False, min
     return np.array([fixed_H, *popt3]), pcov, mask
 
 
-def _merge_fit_passes(popts1, pcovs1, chi2ndofs1, popts2, pcovs2, chi2ndofs2, max_pos_err=5):
+def _merge_fit_passes(popts1, pcovs1, chi2ndofs1, popts2, pcovs2, chi2ndofs2, max_pos_err=MAX_POS_ERR):
     """Per bucket, take pass 2 (fixed H) unless its position error > `max_pos_err` and pass 1's isn't.
     - Rare: local background differs from the chunk floor (29 counts: 0.50 → 406 ns)
     - Threshold, not min: pass 2 is sometimes marginally larger in normal chunks
@@ -160,7 +159,7 @@ def _merge_fit_passes(popts1, pcovs1, chi2ndofs1, popts2, pcovs2, chi2ndofs2, ma
     return popts, pcovs, np.array(chi2ndofs)
 
 
-def _require_good_fits(chi2ndofs, pcovs, popts, max_chi2ndof=20, max_pos_err=5, max_sigma=5):
+def _require_good_fits(chi2ndofs, pcovs, popts, max_chi2ndof=20, max_pos_err=MAX_POS_ERR, max_sigma=MAX_SIGMA):
     """Three independent guards; ValueError names the worst bucket.
     - chi2/ndof > 20: poor fit with enough counts (max 16.25 over 22113 fits)
     - position error > 5 ns: degenerate covariance (27779 ns seen; healthy 0.15-0.5)
@@ -300,7 +299,7 @@ def _stacked_background_H(data, xp, window_sigma=3, nbins=39, target_bin_width=1
     return H_pooled * (target_bin_width / obin_width) / ((xp[-1] - xp[0]) / np.median(np.diff(xp)))
 
 
-def fit_stacked_bunch(data, positions, window_sigma=3, nbins=39, spill_period=None, poisson_weight=True):
+def fit_stacked_bunch(data, positions, window_sigma=SIGMA_WINDOW, nbins=39, spill_period=None, poisson_weight=POISSON_WEIGHT):
     """Bunch width σ and skewness of one chunk: every entry's residual to its nearest bucket (`positions`), stacked, both fits in one window with
     Poisson weights (`poisson_weight`; errors from the fit covariance, unscaled).
     - Symmetric Gaussian, then refit within ±`window_sigma`·σ (`fit_gaussian_windowed`) → σ, its error, χ²/ndof; a failure raises

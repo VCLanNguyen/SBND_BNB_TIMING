@@ -29,7 +29,7 @@ CALIB_CSV = {run: f'{OUT_DIR}/calibration/run{run}/sbnd_fine_calibration.csv' fo
 TRUE_BUCKET = f'{OUT_DIR}/true_bucket/true_bucket_density.npz'                                      # true_bucket/ → data_mc/
 TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'                           # true_bucket/ → data_mc/ (MC error band from b)
 
-# ===== Traces of the true bucket extraction (default: the shipped lists; a new trace store needs its own, README: How to change) =====
+# ===== Traces of the true bucket extraction (default: the shipped lists; a new trace store needs its own, README: TODO "Trace list") =====
 TRACE_LIST = {run: f'{ROOT}/true_bucket/inputs/traces_run{run}.csv' for run in (1, 2)}
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note

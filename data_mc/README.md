@@ -30,7 +30,7 @@ Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calib
 
 - The calibration is applied with the `calibration/` code (`calibration/lib` `apply_to_tree`, added to the path by `common.section_libs` from `common.samples`) on the ntuple entry cache shared by every section (`common/entries.py`, `OUT_DIR/entries/`)
 - Data period P per segment = median `period` of all its fitted chunks (`samples.segment_period`); the P stored with b (`true_bucket_density.npz`, chunks with AD traces) is not used here
-- `TRUE_BUCKET` and `TRUE_BUCKET_VARIANTS` must come from one `true_bucket/errors.ipynb` run: `inputs.set_paths` compares their `_dens_id`
+- `TRUE_BUCKET` and `TRUE_BUCKET_VARIANTS` must come from one `true_bucket/errors.ipynb` run: `inputs.set_paths` compares their `_dens_id`; a repo-made `TRUE_BUCKET` (its stamp `errors_inputs.json` next to it) must also have been tuned on the current calibration CSVs, ntuples, MC ntuple and data bias correction (`common.bias_correction.tune_stamp`); the shipped copies have no stamp (not checked, printed)
 - The calibration CSV must be made from the ntuple in `config.NTUPLE`: `common.samples.data_entries` compares the entries per time chunk with the CSV `entries` and raises otherwise
 - The MC ntuple has no `gen2vtx`: t_b uses z_true / c for the flight to the TPC front face (tech note Step M2)
 - `KEY` in the Setup of `prepare_data_mc.ipynb` = segment of the step figures (tech note: Run 2 Narrow)
@@ -52,7 +52,7 @@ Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calib
 | `calib_chunk`, `calib_status`, `calib_bucket`, `calib_bucket_pos_ns`, `calib_time_ns` | applied calibration (`calibration/lib` `apply_to_tree`, as `calibration/apply_calibration.ipynb`; `calib_chunk` = CSV row) |
 | `segment`, `bucket_index` | CSV segment of the chunk; `calib_bucket` − `window_offset` (core buckets 0 … 80, edge −2, −1 / 81, 82) |
 | `nu_score`, `bfm_score`, `nu_vtx_x`, `nu_vtx_y`, `nu_vtx_z` | preselection variables (`common.entries.PRESEL_COLS`) |
-| `particle_prop_time_ns`, `photon_prop_time_ns`, `bfm_flash_pes`, `bfm_flash_center_y`, `bfm_flash_center_z`, `bfm_flash_width_y`, `bfm_flash_width_z`, `bfm_charge_total`, `bfm_charge_center_x`, `bfm_charge_width_x`, `flash_tpc` | bias correction variables (`common.entries.CORR_COLS` = the columns of `common.bias_correction.RAW` + `flash_tpc`) |
+| `particle_prop_time_ns`, `photon_prop_time_ns`, `bfm_flash_pes`, `bfm_flash_center_y`, `bfm_flash_center_z`, `bfm_flash_width_y`, `bfm_flash_width_z`, `bfm_charge_total`, `bfm_charge_center_x`, `bfm_charge_width_x`, `flash_tpc` | bias correction variables (`common.entries.CORR_COLS` = the `common.bias_correction.RAW` columns not already in `PRESEL_COLS` + `flash_tpc`; the vertex columns `nu_vtx_*` are preselection and correction variables) |
 | `bfm_charge_center_y`, `bfm_charge_center_z`, `bfm_charge_width_y`, `bfm_charge_width_z`, `bfm_chi2` (+ `bfm_score` above) | distributions only, not in the correction (`common.entries.PLOT_COLS`; `common.bias_correction.RAW_PLOT`) |
 
 - `data_entries.pkl` rebuilt when the calibration CSV md5 or the ntuple (path, mtime, size) changes (`data_entries.json`); the entry cache when the ntuple or `common.entries.COLUMNS` changes (`entries.json`)
@@ -75,7 +75,7 @@ Root README: data ntuples (`config.NTUPLE`), MC ntuple (`config.MC_TREE`), calib
 
 ## Changing the comparison
 
-- Preselection, active volume, core window of Step C1: `PRESELECTION`, `AV`, `CORE_N` in `common/samples.py` (shared with the s² tune of `true_bucket/`)
+- Preselection, active volume, core window: `PRESELECTION`, `AV`, `CORE_N` in `common/samples.py`, shared with the s² tune of `true_bucket/`; `CORE_N` also sets the Step C1 fit, the bias-correction x0 window, the fine-bin core of the comparison and the segment stack fit of `calibration/segmentation` (`stacking.segment_stack_fit`)
 - MC steps: `TDC_BOX`, `COSMIC_FRAC_MIN`, `SEED_*` in `lib/steps.py`; comparison binning: `REBIN_MIN`, `REBIN_FRAC` in `lib/comparison.py`
 - Bias correction: `STRUCTURE`, `X_BANDS`, `N_U`, `N_V`, `N_MIN*` in `lib/bias_correction_fit.py`; its variables: `RAW`, `VARS`, `LOG` in `common/bias_correction.py` (+ the ntuple columns in `common/entries.py`)
-- Then rerun `bias_correction` → `true_bucket/errors` (the s² tune uses the data correction and the preselection) → `prepare_data_mc`, `comparison_corrected`
+- Then rerun `bias_correction` → `true_bucket/errors` (the s² tune uses the data correction and the preselection), `results`, `figures` → `prepare_data_mc`, `comparison_corrected` (`CORE_N`: also `calibration/segmentation`)

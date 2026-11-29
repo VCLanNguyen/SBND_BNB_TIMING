@@ -2,37 +2,34 @@
 
 - Inputs: `STORE[run]` = folder of the stored raw RWM traces (one `run_<DAQ run>.npz` per DAQ run, `store_file`); `CALIB[run]` = calibration CSV of
   the run (`sbnd_fine_calibration.csv` from `calibration/`: time chunks, periods, segments); `TRACE_LIST[run]` = the traces of the extraction
-  (`config.TRACE_LIST`, default the shipped `inputs/traces_run{1,2}.csv`; every reader of the store takes these keys only, `trace_list`)
+  (`config.TRACE_LIST`, set by every notebook that reads traces; every reader of the store takes these keys only, `trace_list`)
 - Outputs: `OUT` (`config.out('true_bucket')`): `OUT/run{1,2}/` = Step 1 trace fits, `OUT/` = extraction products (`out_file`, `products`)
 - Stamps (`common.io` convention: removed before, written after what they describe; a reader raises on a mismatch):
   - Step 1 fits: `OUT/run{1,2}/trace_fits.json` (trace list md5, store files of the listed runs) → `read_fits`
   - Steps 2-5 caches of `true_bucket.ipynb` (`CACHES`): `CACHE_STAMP` (+ calibration CSVs, Step 1 fit md5s) → `check_cache_stamp`
-  - Step 6 products of `errors.ipynb` (`ERRORS_PRODUCTS`): `ERRORS_STAMP` (md5 of the cache stamp, the data bias correction, the product md5s)
-    → `check_errors_stamp` (needs `OUT` only)
+  - Step 6 products of `errors.ipynb` (`ERRORS_PRODUCTS`): `ERRORS_STAMP` (md5 of the cache stamp, the s² tune inputs
+    `common.bias_correction.tune_stamp`, the product md5s) → `check_errors_stamp` (readers pass the current `tune_stamp`)
 """
 import json
 import os
-from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 
 import ad_trace as at
-from common.io import clear_stamp, file_stamp, md5, stamp_matches, write_stamp
+from common.io import ERRORS_STAMP, clear_stamp, file_stamp, md5, stamp_matches, write_stamp
 
-ROOT = str(Path(__file__).resolve().parents[1])
-INPUTS = f'{ROOT}/inputs'
 
 STORE = {1: None, 2: None}       # raw-trace store folder per run (`set_paths`)
 CALIB = {1: None, 2: None}       # calibration CSV per run (`set_paths`)
-TRACE_LIST = {run: f'{INPUTS}/traces_run{run}.csv' for run in (1, 2)}   # trace list per run (`set_paths`; default = the shipped lists)
+TRACE_LIST = {1: None, 2: None}  # trace list per run (`set_paths`; the shipped lists: config.py default)
 OUT = None                       # output folder (`set_paths`)
 
 
 def set_paths(store=None, calib=None, out=None, trace_list=None, create_store=False):
     """`store` = {run: raw-trace store folder} (must exist; `create_store`: created if its parent folder exists, as `fetch_traces.ipynb`),
     `calib` = {run: calibration CSV}, `out` = output folder (`config.out('true_bucket')`; None: outputs not used), `trace_list` = {run: trace list
-    CSV} (`config.TRACE_LIST`; None: the shipped lists); creates `out/run1`, `out/run2`."""
+    CSV} (`config.TRACE_LIST`; None: not used); creates `out/run1`, `out/run2`."""
     global OUT
     for run, p in (calib or {}).items():
         if not p or not os.path.isfile(p):
@@ -60,6 +57,8 @@ def set_paths(store=None, calib=None, out=None, trace_list=None, create_store=Fa
 
 def trace_list(run):
     """Traces of the extraction for the run (`TRACE_LIST[run]`: run, event (−1 = time-sampled), ts_ns, status, fit_row (≥ 0: Step 1 fit order))."""
+    if not TRACE_LIST[run]:
+        raise ValueError(f'Run {run} trace list not set -- pass trace_list=config.TRACE_LIST to paths.set_paths')
     return pd.read_csv(TRACE_LIST[run])
 
 
@@ -140,8 +139,8 @@ def out_file(name):
 
 CACHES = ('TERM', 'TAILS', 'WB', 'FITS')            # `PRODUCTS` written by `true_bucket.ipynb`, read by `errors.ipynb` and `figures.ipynb`
 CACHE_STAMP = 'true_bucket_inputs.json'            # their input stamp, in OUT
-ERRORS_PRODUCTS = ('DENS', 'CSV', 'COV', 'VAR')    # `PRODUCTS` written by `errors.ipynb`, read by `results.ipynb`, `figures.ipynb` and `data_mc/`
-ERRORS_STAMP = 'errors_inputs.json'                # their stamp, in OUT
+ERRORS_PRODUCTS = ('DENS', 'CSV', 'COV', 'VAR')    # `PRODUCTS` written by `errors.ipynb`, read by `results.ipynb`, `figures.ipynb` and `data_mc/`;
+                                                   # their stamp: OUT/`common.io.ERRORS_STAMP` (data_mc/ reads its 'DENS' and 'VAR' md5s)
 
 
 def _cache_stamp():
@@ -169,9 +168,9 @@ def check_cache_stamp():
                            'or trace fits changed) -- rerun trace_fits.ipynb / true_bucket.ipynb')
 
 
-def _errors_stamp(bc_stamp):
+def _errors_stamp(tune):
     F = products()
-    return dict(cache_stamp_md5=md5(out_file(CACHE_STAMP)), bias_correction=bc_stamp, md5={k: md5(getattr(F, k)) for k in ERRORS_PRODUCTS})
+    return dict(cache_stamp_md5=md5(out_file(CACHE_STAMP)), tune=tune, md5={k: md5(getattr(F, k)) for k in ERRORS_PRODUCTS})
 
 
 def clear_errors_stamp():
@@ -179,20 +178,24 @@ def clear_errors_stamp():
     clear_stamp(out_file(ERRORS_STAMP))
 
 
-def write_errors_stamp(bc_stamp):
-    """Stamp of the `ERRORS_PRODUCTS`: md5 of the cache stamp, `bc_stamp` = the data bias correction the s² tune used
-    (`common.bias_correction.fit_md5`), md5 of each product; call after writing all of them."""
-    write_stamp(out_file(ERRORS_STAMP), _errors_stamp(bc_stamp))
+def write_errors_stamp(tune):
+    """Stamp of the `ERRORS_PRODUCTS`: md5 of the cache stamp, `tune` = the inputs of the s² tune (`common.bias_correction.tune_stamp`:
+    calibration CSVs, ntuples, MC ntuple, data bias correction), md5 of each product; call after writing all of them."""
+    write_stamp(out_file(ERRORS_STAMP), _errors_stamp(tune))
 
 
-def check_errors_stamp():
-    """Raises if the `ERRORS_PRODUCTS` are missing, were made from other caches than the current ones, or one of them was rewritten since."""
+def check_errors_stamp(tune):
+    """Raises if the `ERRORS_PRODUCTS` are missing, were made from other caches than the current ones, one of them was rewritten since, or the s²
+    tune used other inputs than `tune` (`common.bias_correction.tune_stamp()` of the current paths). The caches themselves: `check_cache_stamp`."""
     try:
         with open(out_file(ERRORS_STAMP)) as f:
-            bc = json.load(f)['bias_correction']
+            st = json.load(f)
         ok = (all(os.path.exists(getattr(products(), k)) for k in ERRORS_PRODUCTS) and os.path.exists(out_file(CACHE_STAMP))
-              and stamp_matches(out_file(ERRORS_STAMP), _errors_stamp(bc)))
+              and stamp_matches(out_file(ERRORS_STAMP), _errors_stamp(st['tune'])))
     except (OSError, ValueError, KeyError):
         ok = False
     if not ok:
         raise RuntimeError(f'{out_file(ERRORS_STAMP)}: errors.ipynb products missing, partly rewritten or made from other caches -- rerun errors.ipynb')
+    if st['tune'] != json.loads(json.dumps(tune)):
+        raise RuntimeError(f'{out_file(ERRORS_STAMP)}: errors.ipynb s² tune made from another calibration CSV, ntuple, MC ntuple or data bias '
+                           'correction -- rerun errors.ipynb, then results.ipynb and figures.ipynb')

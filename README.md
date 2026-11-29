@@ -15,7 +15,7 @@ Each folder has its own README: layout, outputs, how to change the method.
 
 ## Setup
 
-Linux or macOS (the notebooks set the time zone with `time.tzset`), Python 3.10, about 2 GB free under `OUT_DIR` (a full run writes 1.7 GB, the ntuple entry cache 0.6 GB per run) and up to 6 GB RAM for one notebook.
+Linux or macOS (the notebooks set the time zone with `time.tzset`), Python 3.10, about 2 GB free under `OUT_DIR` (a full run writes 1.7 GB, of which the ntuple entry cache 0.45–0.6 GB per run) and up to 6 GB RAM for one notebook.
 
 1. Python 3.10 environment with the requirements, used for `jupyter` below: `python3.10 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt` (exact environment of the tech note results: `requirements-lock.txt`); `jupyter kernelspec list` must show `python3` inside `.venv` (a user-level `python3` kernel of another Python would be used instead)
 2. Copy the inputs (below) from Fermilab to a POSIX path (local disk or a mounted Fermilab area; `root://` URLs are not read), untar the trace stores; keep them outside the repo (`.gitignore` covers `*.root`, `*.tar`)
@@ -57,11 +57,12 @@ What a section needs when the sections before it were not run:
 | To run | Needs |
 |---|---|
 | `calibration/overview` | `CALIB_CSV` (shipped copies) |
-| `calibration/segmentation`, `apply_calibration` | `CALIB_CSV` (shipped copies) + `NTUPLE` |
-| `true_bucket/trace_fits`, `true_bucket` | `CALIB_CSV` (shipped copies) + `AD_STORE` |
+| `calibration/segmentation`, `apply_calibration` | `CALIB_CSV` (shipped copies) + `NTUPLE` (run alone, each builds the entry cache `entries/` if missing) |
+| `true_bucket/trace_fits` | `AD_STORE` |
+| `true_bucket/true_bucket` | `CALIB_CSV` (shipped copies) + `AD_STORE` + the `trace_fits` output |
 | `true_bucket/errors` | `AD_STORE`, `CALIB_CSV`, `NTUPLE`, `MC_TREE` + the `trace_fits` and `true_bucket` outputs (not shipped: run them first) + the `data_mc/bias_correction` outputs (run first: the s² tune uses the data correction) |
-| `true_bucket/results` | `CALIB_CSV` + the `errors` outputs |
-| `true_bucket/figures` | `AD_STORE`, `CALIB_CSV` + the `trace_fits`, `true_bucket` and `errors` outputs (`true_bucket.csv`: s²) |
+| `true_bucket/results` | `CALIB_CSV`, `NTUPLE`, `MC_TREE` + the `errors` outputs and the `data_mc/bias_correction` outputs they were tuned with |
+| `true_bucket/figures` | `AD_STORE`, `CALIB_CSV`, `NTUPLE`, `MC_TREE` + the `trace_fits`, `true_bucket` and `errors` outputs (`true_bucket.csv`: s²) and the `data_mc/bias_correction` outputs |
 | `true_bucket/sbnd_vs_ad` | `AD_STORE`, `CALIB_CSV` + the `trace_fits` output |
 | `data_mc/bias_correction` | `CALIB_CSV` (shipped copies) + `NTUPLE`, `MC_TREE` |
 | `data_mc/prepare_data_mc`, `comparison_corrected` | `CALIB_CSV`, `TRUE_BUCKET`, `TRUE_BUCKET_VARIANTS` (shipped copies) + `NTUPLE`, `MC_TREE`; `comparison_corrected`: + the `bias_correction` outputs |
@@ -85,7 +86,7 @@ Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~75
 | Notebook | Time | Peak RAM | Writes (under `OUT_DIR`) |
 |---|---|---|---|
 | `calibration/calibration` | 1.6 min | 3.4 GB | `calibration/run{1,2}/sbnd_fine_calibration.csv`; `entries/run{1,2}/entries.npz` (ntuple entry cache of every section, first built here) |
-| `calibration/segmentation` | 13 s | 0.9 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex` |
+| `calibration/segmentation` | 13 s | 0.9 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex`; run alone, the entry cache `entries/run{1,2}/` if missing |
 | `calibration/overview` | 8 s | 0.3 GB | `calibration/figures/calib_results_overview.png` |
 | `calibration/apply_calibration` | 19 s | 2.2 GB | nothing (demonstration, one run: `RUN` in its Setup, 1 by default); run alone, the entry cache `entries/run<RUN>/` if missing |
 | `true_bucket/trace_fits` | 3.8 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` + their stamp `trace_fits.json` |
@@ -101,9 +102,10 @@ Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~75
 - `true_bucket/fetch_traces.ipynb` (optional, not in the loop): rebuilds the raw-trace store from IFBeam (Fermilab network), writing only missing keys
 - Caches and products carry a stamp of their inputs (a `.json` next to them, removed before and written after them) and are rebuilt, or refused with the notebook to rerun, when an input changes:
   - `entries/run{1,2}/entries.*` (ntuple entry cache) and `data_mc/run{1,2}/data_entries.*` (applied calibration): rebuilt
-  - `true_bucket/run{1,2}/trace_fits.*` (Step 1), `true_bucket/{ad_term,end_of_spill,corrected_histograms}.npz` + `true_bucket_fits.pkl` (`true_bucket_inputs.json`), the `errors` products (`errors_inputs.json`), `data_mc/bias_correction/*` (`*_inputs.json`): refused
-- The stamps do not cover the code: after editing a library, delete `OUT_DIR` (or use a new one) and rerun the loop from the first notebook that uses the library
-- A new calibration CSV or bias correction needs `true_bucket/errors` again (s² tune) and then `data_mc/`; with the shipped `TRUE_BUCKET`, `data_mc/` cannot check which calibration the true bucket was tuned on
+  - `true_bucket/run{1,2}/trace_fits.*` (Step 1), `true_bucket/{ad_term,end_of_spill,corrected_histograms}.npz` + `true_bucket_fits.pkl` (`true_bucket_inputs.json`), `data_mc/bias_correction/*` (`*_inputs.json`): refused
+  - the `errors` products (`errors_inputs.json`: the caches, calibration CSVs, ntuples, MC ntuple and data bias correction of the s² tune): refused by `results`, `figures` (which also checks the caches against the current inputs) and `data_mc/` when one of these changed; `data_mc/` checks this only for a repo-made `TRUE_BUCKET` (stamp next to it), for the shipped copies only that `TRUE_BUCKET` and `TRUE_BUCKET_VARIANTS` belong together
+- The stamps do not cover the code: after editing a library, delete `OUT_DIR/entries/` and `OUT_DIR/data_mc/run{1,2}/data_entries.*` (the only caches reused when their stamp matches; every other output is rewritten by its notebook), then rerun the loop from the first notebook that uses the library (or delete `OUT_DIR` and rerun the whole loop)
+- A new calibration CSV or bias correction needs `true_bucket/errors` again (s² tune), then `true_bucket/results`, `true_bucket/figures` and `data_mc/`
 - Producing notebooks (`calibration`, `errors`) check the md5 of what they wrote against the shipped products, and warn when it is not the product path of `config.py` (the later notebooks read that one)
 
 ## Tech note figures and tables

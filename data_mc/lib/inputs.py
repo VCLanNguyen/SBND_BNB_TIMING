@@ -3,19 +3,21 @@
 - `set_paths`: every input path (notebook Setup cell, from `config.py`); outputs under `OUT`
 - Data entries, MC slices, calibration CSV rows, segment numbers and periods: `common/samples.py` (shared with the s² tune of `true_bucket/`), imported from there
 - `true_bucket`: b per segment from the `true_bucket/` product `true_bucket_density.npz`; `true_bucket_variants`: b of its error variants (MC error band);
-  `set_paths` checks that both come from one `true_bucket/errors.ipynb` run (`DENS_ID`)
+  `set_paths` checks that both come from one `true_bucket/errors.ipynb` run (`common.io.DENS_ID_KEY`) and, when its stamp `common.io.ERRORS_STAMP` is next
+  to them (a repo-made product; the shipped copies have none), that its s² tune used the current inputs (`common.bias_correction.tune_stamp`)
 """
+import json
 import os
 
 import numpy as np
 
-from common import samples
+from common import bias_correction, samples
+from common.io import DENS_ID_KEY, ERRORS_STAMP, md5
 
 TRUE_BUCKET = None              # `true_bucket/` product `true_bucket_density.npz`
 TRUE_BUCKET_VARIANTS = None     # `true_bucket/` product `true_bucket_variants.npz` (b of the error variants)
 OUT = None                      # output folder (`set_paths`)
 FIGURES = None                  # OUT/figures
-DENS_ID = '_dens_id'            # key in both true bucket files: md5 of the density arrays (`true_bucket/errors.ipynb`)
 
 
 def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out, entries, true_bucket_variants=None):
@@ -32,11 +34,27 @@ def set_paths(ntuple, calib_csv, true_bucket, mc_tree, out, entries, true_bucket
     TRUE_BUCKET_VARIANTS = samples.need(true_bucket_variants, 'true bucket variants') if true_bucket else None
     if true_bucket:
         with np.load(TRUE_BUCKET) as a, np.load(TRUE_BUCKET_VARIANTS) as b:
-            ok = DENS_ID in a.files and DENS_ID in b.files and str(a[DENS_ID]) == str(b[DENS_ID])
+            ok = DENS_ID_KEY in a.files and DENS_ID_KEY in b.files and str(a[DENS_ID_KEY]) == str(b[DENS_ID_KEY])
         if not ok:
             raise ValueError(f'{TRUE_BUCKET} and {TRUE_BUCKET_VARIANTS} are not from the same true_bucket/errors.ipynb run -- set both in config.py')
+        _check_errors_stamp()
     FIGURES = f'{OUT}/figures'
     os.makedirs(FIGURES, exist_ok=True)
+
+
+def _check_errors_stamp():
+    # repo-made true bucket (stamp next to TRUE_BUCKET): the stamp describes these files and the s² tune used the current inputs; else not checked
+    st_path = os.path.join(os.path.dirname(TRUE_BUCKET), ERRORS_STAMP)
+    if not os.path.exists(st_path):
+        print(f'{TRUE_BUCKET}: no {ERRORS_STAMP} next to it (shipped copy?): its calibration and bias correction are not checked')
+        return
+    with open(st_path) as f:
+        st = json.load(f)
+    if st.get('md5', {}).get('DENS') != md5(TRUE_BUCKET) or st.get('md5', {}).get('VAR') != md5(TRUE_BUCKET_VARIANTS):
+        raise ValueError(f'{st_path} does not describe {TRUE_BUCKET} / {TRUE_BUCKET_VARIANTS} (rewritten since?) -- rerun true_bucket/errors.ipynb')
+    if st.get('tune') != json.loads(json.dumps(bias_correction.tune_stamp())):
+        raise ValueError(f'{TRUE_BUCKET}: s² tune made from another calibration CSV, ntuple, MC ntuple or data bias correction -- rerun '
+                         'true_bucket/errors.ipynb (then results, figures)')
 
 
 def true_bucket(run, seg):

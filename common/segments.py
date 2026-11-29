@@ -1,6 +1,7 @@
 """Segments as named in the tech note (Sec. "Segmentation by Bunch Width"), and the time-chunk membership rule.
 
-- `SEGMENTS`: the stable segments in time order, (run, key); Run 1 Before Rotation B is unstable (no true bucket, no Data/MC comparison)
+- `SEGMENTS`: the stable segments in time order, (run, key); Run 1 Before Rotation B is unstable (no true bucket, no Data/MC comparison);
+  `check_registry`: the same as the calibration registry's stable segments
 - `SEG_NAMES`: key → tech note name; `run_segments`: the stable segments of a run → name; `SEG_COLORS`: key → colour of every segment figure;
   `UNSTABLE_COLOR` for unstable segments and for chunks not in a segment
 - The segment time boundaries, stability and descriptions live in the calibration registry (`calibration/lib/event_timestamps_run{1,2}.py`)
@@ -16,6 +17,13 @@ SEG_NAMES = {'before_a': 'Before Rotation A', 'before_b': 'Before Rotation B', '
 SEG_COLORS = {'before_a': 'tab:blue', 'before_c': 'tab:olive', 'during': 'tab:orange', 'after': 'tab:purple',
               'wide': 'tab:cyan', 'normal_a': 'tab:green', 'normal_b': 'tab:brown', 'narrow': 'tab:pink'}
 UNSTABLE_COLOR = 'k'
+
+
+def check_registry(run, ev):
+    """Raises unless the stable segments of the run in `SEGMENTS` are those of its calibration registry `ev` (`STACK_SEGMENTS` − `UNSTABLE_SEGMENTS`)."""
+    mine, reg = [s for r, s in SEGMENTS if r == run], [s for s in ev.STACK_SEGMENTS if s not in ev.UNSTABLE_SEGMENTS]
+    if set(mine) != set(reg):
+        raise ValueError(f'Run {run}: stable segments differ, common/segments.py SEGMENTS {mine} vs the calibration registry {reg} -- edit both')
 
 
 def run_segments(run):

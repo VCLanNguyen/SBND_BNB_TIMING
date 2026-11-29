@@ -58,7 +58,7 @@ def plot_chunk_series(ax, df, col, err_col=None, color=None, center=True, center
 
 
 def draw_asym_fit(ax, f, label):
-    """Asym Gaussian of a `stacking.stacked_bunch_fit` result `f`: σL half (x < x0) blue, σR half red.
+    """Asym Gaussian of a `stacking.segment_stack_fit` result `f`: σL half (x < x0) blue, σR half red.
     - `label(side, sigma, err)` → legend text per half (side 'L' / 'R')
     """
     pa, ea, xx = f['pa'], f['ea'], f['xx']

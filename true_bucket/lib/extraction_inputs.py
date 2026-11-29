@@ -6,7 +6,7 @@
 - `good_traces`: the one trace cut of every AD comparison (extraction and `sbnd_vs_ad.ipynb`): good (`qc`), unclipped, a known AD config that is not
   clipped (`common.ad_configs.AD_CLIPPED`); a chunk counts with ≥ `MIN_AD` such traces
 - A trace enters a segment if it passes `good_traces`, is in the segment's AD config (the config of most of its traces) and inside one of its time
-  chunks, and the chunk has ≥ `MIN_AD` such traces
+  chunks, and the chunk has ≥ `MIN_AD` such traces; a chunk with ≥ `MIN_AD` traces of another AD config raises (one AD config per segment)
 """
 
 import numpy as np
@@ -14,7 +14,7 @@ import numpy as np
 import paths
 from common import section_libs
 from common.ad_configs import AD_CLIPPED, ad_config
-from common.segments import SEGMENTS, chunk_mask, period
+from common.segments import SEGMENTS, check_registry, chunk_mask, period
 from ad_response import MIN_AD, AD_MAX_CLIPPED, Grid
 
 section_libs.add('calibration')                                    # calibration/ CSV loader and run registries
@@ -23,6 +23,8 @@ import event_timestamps_run2 as _ev2  # noqa: E402
 from stacking import load_calibration  # noqa: E402
 
 EV = {1: _ev1, 2: _ev2}
+for _run, _ev in EV.items():
+    check_registry(_run, _ev)                                      # SEGMENTS = the registries' stable segments
 
 
 def load_calibration_run(run):
@@ -66,10 +68,17 @@ def select_chunks(run, ad_only=True):
         n_cfg = fc.loc[fc['chunk'] >= 0, 'config'].value_counts()
         if not len(n_cfg):
             raise ValueError(f'Run {run} {seg}: no good unclipped trace in its time chunks')
-        fc = fc[fc['config'] == n_cfg.index[0]]                    # the segment's AD config
+        cfg = n_cfg.index[0]                                       # the segment's AD config
+        n_other = fc[(fc['chunk'] >= 0) & (fc['config'] != cfg)].groupby(['config', 'chunk']).size()
+        if (n_other >= MIN_AD).any():
+            raise ValueError(f'Run {run} {seg}: time chunks with ≥ {MIN_AD} good traces of another AD config than {cfg} '
+                             f'({n_other[n_other >= MIN_AD].to_dict()}) -- one AD config per segment')
+        fc = fc[fc['config'] == cfg]                               # stray traces of other configs (< MIN_AD per chunk) left out
         n_ad = fc['chunk'].value_counts()
         if ad_only:
             sel = sel.loc[[ci for ci in sel.index if n_ad.get(ci, 0) >= MIN_AD]]
+            if not len(sel):
+                raise ValueError(f'Run {run} {seg}: no time chunk with ≥ {MIN_AD} good traces of AD config {cfg}')
         out[(run, seg)] = dict(sel=sel, ad=fc[fc['chunk'].isin(sel.index)], P=period(sel))
     return out
 

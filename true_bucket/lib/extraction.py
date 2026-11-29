@@ -17,7 +17,7 @@ from scipy.special import gamma
 import paths
 import ad_trace as at
 from common.ad_configs import AD_CLIPPED, AD_CONFIGS, ad_config
-from common.fit_primitives import N_CORE_BUCKETS
+from common.fit_primitives import N_CORE_BUCKETS, SIGMA_WINDOW
 from common.segments import SEGMENTS
 from extraction_inputs import select_chunks
 from ad_response import (AD_PAR, BIN_NS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, rt_group, rt_lag, trace_profiles,
@@ -35,6 +35,7 @@ TB_SAVE_PARS = ('sl', 'sr', 'bl', 'br', 'rms_left', 'rms_right', 'rms', 'side_L'
 TB_WIN_SYST = {'lo': 2.25, 'hi': 2.75}                        # window systematic ±0.25 σ_AD around `AD_FWD_N` (b only, taps fixed), kept per side
 TB_FLOOR = 0.01                                               # 'weights' variant: error floor (f · group peak)² of the conditioned fits, b only
 TB_SCOPE_VAR = ('butter4', 'butter8')                         # 'scope' variants around `AD_SCOPE_FORM` (taps refit, `ad_taps_cond`)
+TB_HW_VAR = dict(bl=0.10, ec=0.20)                            # 'hardware' variants: cable bandwidth (bl) and echo amplitudes (ec) × (1 ± this), taps fixed (`tb_hw_variants`)
 TB_RFL_VAR = (('round trip × 0.8', dict(s_rt=0.8)), ('round trip × 1.2', dict(s_rt=1.2)), ('round-trip lag −0.05 ns', dict(delta=-0.05)),
               ('round-trip lag +0.05 ns', dict(delta=0.05)), ('short ρ × 0.5', dict(rho=0.5)), ('short ρ × 1.5', dict(rho=1.5)))   # 'reflection' variants around the current model (all AD configs at once)
 TB_ERR_GROUPS = ('window', 'weights', 'taps', 'taps procedure', 'hardware', 'echo model', 'scope', 'alignment', 'H(2.1)', 'H skew', 's2', 'reflection', 'ripple', 'time')
@@ -197,12 +198,12 @@ def bootstrap_trace(s, P, model):
 
 
 def refit_positions(t, D, valid, pos, sig):
-    """Bucket positions on the corrected trace D with the `fit_trace` per-bucket estimator (sym Gaussian, no baseline, ±`WINDOW_SIGMA` σ),
+    """Bucket positions on the corrected trace D with the `fit_trace` per-bucket estimator (sym Gaussian, no baseline, ±`SIGMA_WINDOW` σ),
     window from the raw-trace fit (positions `pos`, σ `sig`) → (positions, period = slope of their linear fit); a failed fit keeps `pos`."""
     from scipy.optimize import curve_fit
     out = np.array(pos, float)
     for i, (p0, s0) in enumerate(zip(pos, sig)):
-        m = (np.abs(t - p0) <= at.WINDOW_SIGMA * s0) & valid
+        m = (np.abs(t - p0) <= SIGMA_WINDOW * s0) & valid
         if m.sum() < 8:
             continue
         try:
@@ -256,7 +257,7 @@ def build_groups(d, w):
     (`group_mask`: head from `TB_HEAD_FIRST`), mean ÷ median amplitude ± scatter / √n; `grp_m` = group."""
     g, per = d['grid'], ad_config(w['ts'])
     cfg = str(d['grp_config'][0])
-    tr = per == cfg
+    tr = per == cfg                     # guard: the segment's traces are of its AD config already (`extraction_inputs.select_chunks`)
     Y, E = [], []
     for m in range(N_GROUPS):
         pm = trace_profiles({n: v[tr] for n, v in w.items()}, g, group_mask(d['P'], m))
@@ -272,7 +273,8 @@ def _mix_moments(t, f):
 
 
 def _mix_on_grid(G, mix):
-    # mixture density `mix` (normalised) on `G.tf` → tt (recentred on the mode), moments, agg2 refit with a free location
+    # mixture density `mix` (normalised) on `G.tf` → tt (recentred on the mode), moments, agg2 refit with a free location (bounds of `AD_PAR`;
+    # its own start values, near the fitted b: the agg2 summary of the shipped b was made with them)
     tt = G.tf - G.tf[np.argmax(mix)]
     shf = lambda q: (lambda d: d / d.sum())(bunch_shape(G, q[4], dict(sl=q[0], sr=q[1], bl=q[2], br=q[3])))
     lo, hi = [AD_PAR[n][1] for n in ('sl', 'sr', 'bl', 'br')] + [-6], [AD_PAR[n][2] for n in ('sl', 'sr', 'bl', 'br')] + [6]   # b bounds of the AD fits, location ± 6 ns
@@ -572,7 +574,7 @@ def tb_values(mix):
 
 def _tb_trace_profiles(d, w):
     # per-trace group profiles [group, trace, bin] of the segment's period, AD amplitude per trace and group, chunk per trace
-    tr = ad_config(w['ts']) == str(d['grp_config'][0])
+    tr = ad_config(w['ts']) == str(d['grp_config'][0])   # guard: one AD config per segment already (`extraction_inputs.select_chunks`)
     wt = {n: v[tr] for n, v in w.items()}
     prof = np.array([trace_profiles(wt, d['grid'], group_mask(d['P'], m)) for m in range(N_GROUPS)])
     amp = np.array([np.nansum(wt['amp'][:, group_mask(d['P'], m)], 1) for m in range(N_GROUPS)]).T
@@ -661,10 +663,10 @@ def _s2_implied(t, f, st):
         return np.nan
 
 
-def _s2_nu(tt, ff, dn):
+def _s2_nu(tt, ff, lag):
     # density ⊗ the MC proton → ν time at the TPC front face (true ν time − true proton time, median removed), periodic on the density grid
     h, n = tt[1] - tt[0], len(tt)
-    kd = np.bincount(np.round(dn / h).astype(int) % n, minlength=n).astype(float)
+    kd = np.bincount(np.round(lag / h).astype(int) % n, minlength=n).astype(float)
     return tt, np.clip(np.real(np.fft.ifft(np.fft.fft(ff) * np.fft.fft(kd / kd.sum()))), 0, None)
 
 
@@ -676,7 +678,7 @@ def s2_tune(mix, inp, tuned, scan=S2_SCAN):
     the SBND data allow without any s²))."""
     tuned = [k for k in mix if k in tuned]
     refk = [k for k in mix if k not in tuned]
-    dd = lambda tt, ff: _s2_nu(np.asarray(tt), np.asarray(ff), inp['dnu'])
+    dd = lambda tt, ff: _s2_nu(np.asarray(tt), np.asarray(ff), inp['nu_lag'])
     S = {k: _s2_implied(*dd(mix[k]['tt'], mix[k]['ff']), inp['stk'][k]) for k in refk}
     w = {k: 1 / (inp['stk'][k]['evar'] ** 2 + inp['ead'][k[1]] ** 2) for k in refk}
     ref = sum(w[k] * S[k] for k in refk) / sum(w.values())
@@ -718,17 +720,23 @@ def taps_variants_cond(head, keys, rt):
     return out
 
 
+def tb_hw_variants():
+    """'hardware' variants of `tb_systematics` from `TB_HW_VAR`: {'BL ±10 %': [dict(bl=1.1), dict(bl=0.9)], 'echoes ±20 %': [dict(ec=1.2), dict(ec=0.8)]}."""
+    name = dict(bl='BL', ec='echoes')
+    return {f'{name[k]} ±{100 * f:.0f} %': [{k: 1 + f}, {k: 1 - f}] for k, f in TB_HW_VAR.items()}
+
+
 def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, traces=None, rmod=None, log=print):
     """Extraction-choice variants of the true bucket b. Every model variant refits all segments it touches (warm starts from `fits`), then retunes the AD config 2.1 s²
     (`s2_tune`) against that variant's own 50 Ω reference; Δ is taken against the nominal retuned by the same code (`ref`).
     - window: `TB_WIN_SYST` lo / hi (b only); weights: `TB_FLOOR` (b only); taps: `taps_variants_cond`; taps procedure: 'joint' `fit_ad_taps`;
-      hardware: `hw_var` {name: [dict(bl, ec) × nominal]} (taps fixed); echo model: `echo_variants` {name: echoes} (taps refit + `ad_taps_cond`);
+      hardware: `hw_var` {name: [dict(bl, ec) × nominal]} (`tb_hw_variants`, taps fixed); echo model: `echo_variants` {name: echoes} (taps refit + `ad_taps_cond`);
       scope: `TB_SCOPE_VAR` (taps refit + `ad_taps_cond`); alignment: mean-aligned mixture; H(2.1): τ_in `AD_H1M_TAU_VAR`, `AD_H1M_NECHO_VAR` echoes;
       H skew: H refit with the k3 nuisance; s2: the lowest / highest per-segment zero of the nominal tune (smear only);
-      a variant whose b is already wider than the SBND data allow at s² = 0 (`s2_tune` `too_wide`) is taken at s² = 0 (`s2_floor`); other failed retunes are left out;
+      a variant whose b is already wider than the SBND data allow at s² = 0 (`s2_tune` `too_wide`) is taken at s² = 0 (`s2_floor`); any other failed retune raises;
       reflection (`traces` = `segment_traces`, `rmod` = `reflection_models`): `TB_RFL_VAR` on every AD config at once, histograms with positions refit, then H and taps refit (`tb_context`)
     - time: `n_slices` chunk slices per segment, s² = the tuned s² of the context (no retune); bootstrap and ripple: separate (`tb_bootstrap`, `tb_ripple_closure`)
-    → dict(nominal (tune), ref {key: values}, ref_b {key: b (tt, ff)}, variants [dict(group, name, side, s2, s2_ok, s2_floor, vals {key: values}, b {key: b},
+    → dict(nominal (tune), ref {key: values}, ref_b {key: b (tt, ff)}, variants [dict(group, name, side, s2, s2_floor, vals {key: values}, b {key: b},
     pins {key: [pins per group]}, start {key: bool})], slc {key: [values + traces, frac, b]}); b = the mixture density at the variant's s² (`b_smear`)"""
     keys = ctx['keys']
     DSF, HEAD, RRF, H1MF = ctx['DSF'], ctx['HEAD'], ctx['RRF'], ctx['H1MF']
@@ -747,6 +755,8 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
                 {k: dict(tt=m['tt'], ff=m['ff']) if m is not None else None for k, m in mix.items()})
 
     nom = tune(fits)
+    if not nom['ok']:
+        raise RuntimeError(f"s² tune of the nominal true bucket failed (no zero in the scan): {nom['per']}")
     ref, ref_b = values(fits, nom['s2'])
     out = []
 
@@ -755,10 +765,12 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
         floor = tn['too_wide']
         if floor:
             tn = dict(tn, s2=0.0, ok=True)
+        if not tn['ok']:
+            raise RuntimeError(f"{group}: {name}: s² retune failed (no zero in the scan, b not wider than the SBND data at s² = 0): {tn['per']}")
         vals, b = values(F, tn['s2'])
-        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_ok=tn['ok'], s2_floor=floor, vals=vals, b=b,
+        out.append(dict(group=group, name=name, side=side, s2=tn['s2'], s2_floor=floor, vals=vals, b=b,
                         pins={k: [g['pins'] for g in F[k]['fg']] for k in keys}, start={k: any(g.get('start_flag', False) for g in F[k]['fg']) for k in keys}))
-        log(f"{group}: {name}: s² {tn['s2']:.4f}" + (' (b wider than the SBND data at s² = 0: taken at s² = 0)' if floor else '' if tn['ok'] else ' (tune FAILED)')
+        log(f"{group}: {name}: s² {tn['s2']:.4f}" + (' (b wider than the SBND data at s² = 0: taken at s² = 0)' if floor else '')
             + ' | Δrms ' + ' '.join(f"{k[1]} {out[-1]['vals'][k]['rms'] - ref[k]['rms']:+.4f}" for k in keys))
 
     def refit(K=None, d=None, wt=None, ks=None, **kw):
@@ -866,20 +878,17 @@ def tb_ripple_closure(ctx, fits, n_donor=TB_RIPPLE_DONORS, seed=11):
 
 
 def _tb_deltas(syst, k, p, group, side=None):
-    # signed Δ of every usable variant of `group` (tune ok) for segment k, parameter p, vs the nominal retuned `ref`
-    return [v['vals'][k][p] - syst['ref'][k][p] for v in syst['variants'] if v['group'] == group and v['s2_ok'] and (side is None or v['side'] == side)]
+    # signed Δ of every variant of `group` for segment k, parameter p, vs the nominal retuned `ref`
+    return [v['vals'][k][p] - syst['ref'][k][p] for v in syst['variants'] if v['group'] == group and (side is None or v['side'] == side)]
 
 
 def tb_uncertainty(nominal, syst, boot, ripple):
     """Error table per segment: stat = bootstrap std; per systematic group max |Δ| over its variants (Δ vs the nominal retuned by the same code; variants whose
-    s² tune failed are left out and listed in `s2_fail`; variants taken at s² = 0 are listed in `s2_floor`); window per side (`_window_lo` = the `TB_WIN_SYST['lo']` variant, `_window_hi`), `_window` = the larger; ripple =
+    s² retune failed raise in `tb_systematics`; variants taken at s² = 0 are listed in `s2_floor`); window per side (`_window_lo` = the `TB_WIN_SYST['lo']` variant, `_window_hi`), `_window` = the larger; ripple =
     `tb_ripple_closure` (rms, rms_left, rms_right only; other parameters NaN, not in the total); time = slice scatter beyond the slices' statistics
-    → {key: {p, p_stat, p_<group>, p_window_lo / hi, p_tot (window = larger), p_tot_lo / hi, time_flag, pins_flag, start_flag, s2_fail, s2_floor}}."""
+    → {key: {p, p_stat, p_<group>, p_window_lo / hi, p_tot (window = larger), p_tot_lo / hi, time_flag, pins_flag, start_flag, s2_floor}}."""
     out = {}
     grp = [g for g in TB_ERR_GROUPS if g not in TB_DIAG_GROUPS]
-    fail = ';'.join(v['name'] for v in syst['variants'] if not v['s2_ok'])
-    if fail:
-        print(f'WARNING: s² retune failed for the variants {fail}: left out of their error groups (column s2_fail)')
     floor = ';'.join(v['name'] for v in syst['variants'] if v.get('s2_floor'))
     nom_pins = {k: v for k, v in syst.get('nominal_pins', {}).items()}
     for k, v0 in nominal.items():
@@ -899,7 +908,6 @@ def tb_uncertainty(nominal, syst, boot, ripple):
         r['time_flag'] = any(r[f'{p}_time'] > r[f'{p}_stat'] for p in TB_SAVE_PARS)
         r['pins_flag'] = ';'.join(v['name'] for v in syst['variants'] if k in nom_pins and v['pins'][k] != nom_pins[k])
         r['start_flag'] = ';'.join(v['name'] for v in syst['variants'] if v['start'][k])
-        r['s2_fail'] = fail
         r['s2_floor'] = floor
         out[k] = r
     return out
@@ -915,7 +923,7 @@ def tb_covariance(syst, unc, keys, pars=TB_SAVE_PARS):
         diag = np.array([unc[k][f'{p}_stat'] ** 2 + sum(unc[k][f'{p}_{g}'] ** 2 for g in TB_DIAG_GROUPS if np.isfinite(unc[k][f'{p}_{g}'])) for k in keys])
         C, R = np.diag(diag), {}
         for g in grp:
-            vs = [v for v in syst['variants'] if v['group'] == g and v['s2_ok']]
+            vs = [v for v in syst['variants'] if v['group'] == g]
             sg = np.array([unc[k][f'{p}_{g}'] for k in keys])
             if not vs:
                 continue

@@ -376,7 +376,7 @@ def fig_step5(I, keys, out, name):
 
 
 def fig_step5_illustration(I, k, out, name='ad_step5_illustration.png', m0=0):
-    """Step 5 item 3: group m0 of segment k: b_m ⊗ R_AD = M_m, fitted to D_m."""
+    """Step 5 item 2: group m0 of segment k: b_m ⊗ R_AD = M_m, fitted to D_m."""
     CTX = I['CTX']
     d, g = CTX['DSF'][k], CTX['DSF'][k]['grid']
     ff = I['FIT'][k]['fg'][m0]

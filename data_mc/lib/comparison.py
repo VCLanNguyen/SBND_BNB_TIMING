@@ -8,7 +8,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
-from common import samples, section_libs
+from common import samples
 from common.samples import BIN_W, CORE_N, c1_fit, fit_bins
 from common.segments import SEG_COLORS, run_segments
 from common.style import FULL, RC, save_fig
@@ -139,8 +139,7 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
 
 def run_series(fig, spec, run):
     """σ and σR − σL per time chunk by segment (`calibration/lib` `plot_helpers.segment_series`, as `calibration/segmentation.ipynb`)."""
-    _, _, regs = samples.calib_repo()
-    section_libs.add('calibration')
+    _, _, regs = samples.calib_repo()                         # + calibration/lib on sys.path
     from plot_helpers import segment_series
     from registry import assign_segments
     segment_series(fig, spec, assign_segments(samples.calibration(run), regs[run]), regs[run], run)

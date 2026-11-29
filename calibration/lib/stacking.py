@@ -3,7 +3,7 @@
 - `load_calibration`: the one reader of the calibration CSV (`sbnd_fine_calibration.csv`): parsed times / lists, floats exact, skewness `rl_asym`;
   index = CSV row number (= `calib_chunk`)
 - `apply_to_tree`: every entry of the ntuple → its CSV row and nearest saved bucket (core + edge), calibrated time to that bucket (as `apply_calibration.ipynb`)
-- `stacked_bunch_fit`: calibrated times of many chunks stacked → symmetric + asymmetric Gaussian
+- `segment_stack_fit`: calibrated times of many chunks stacked → symmetric + asymmetric Gaussian (unweighted)
 """
 
 import ast
@@ -111,8 +111,9 @@ def _asym_gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
     return chi2 / max(mask.sum() - 5, 1)
 
 
-def stacked_bunch_fit(resid, period, window_sigma=CORE_N, nbins=77):
-    """Stacked calibrated times (`calib_time_ns`) of one segment → sym + asym Gaussian in a ±`window_sigma` window (`common.samples.CORE_N` = the core of the segment comparisons; the chunk fits use ±3σ, as the RWM trace fits).
+def segment_stack_fit(resid, period, window_sigma=CORE_N, nbins=77):
+    """Stacked calibrated times (`calib_time_ns`) of one segment → sym + asym Gaussian in a ±`window_sigma` window (`common.samples.CORE_N` = the core of the segment comparisons),
+    unweighted (figures). The per-chunk σ and skewness of the CSV are `calib_fit_helpers.fit_stacked_bunch`: ±3σ, as the RWM trace fits, Poisson-weighted.
     - Returns dict: `mid`, `bw`, `n` (counts), `mask` (fit window), `xx` (curve x), `k` (density → entries / bin),
       `ps` / `es` (sym popt / errors), `chi_s`, `pa` / `ea` (asym popt / errors, σL = pa[3], σR = pa[4]), `chi_a`
     """

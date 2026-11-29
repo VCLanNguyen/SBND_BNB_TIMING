@@ -22,7 +22,7 @@ CALIB_COLS = ['opflash_t0_corrected_ns', 'nu_tof_charge_ns', 'tdc_rwm_ns']      
 PRESEL_COLS = ['nu_score', 'bfm_score', 'nu_vtx_x', 'nu_vtx_y', 'nu_vtx_z']             # preselection variables (`samples.preselection`)
 
 CORR_COLS = ['particle_prop_time_ns', 'photon_prop_time_ns', 'bfm_flash_pes', 'bfm_flash_center_y', 'bfm_flash_center_z', 'bfm_flash_width_y',
-             'bfm_flash_width_z', 'bfm_charge_total', 'bfm_charge_center_x', 'bfm_charge_width_x', 'flash_tpc']   # bias correction variables (`bias_correction.RAW`)
+             'bfm_flash_width_z', 'bfm_charge_total', 'bfm_charge_center_x', 'bfm_charge_width_x', 'flash_tpc']   # bias correction variables (`bias_correction.RAW` not in `PRESEL_COLS`, + flash_tpc)
 
 PLOT_COLS = ['bfm_charge_center_y', 'bfm_charge_center_z', 'bfm_charge_width_y', 'bfm_charge_width_z', 'bfm_chi2']   # distributions only, not in the correction (`bias_correction.RAW_PLOT`; + `bfm_score` of `PRESEL_COLS`)
 

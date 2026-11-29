@@ -17,11 +17,11 @@ import urllib3
 import warnings
 from scipy.optimize import curve_fit
 
-from common.fit_primitives import (EDGE_MAX_BUCKETS, N_CORE_BUCKETS, linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed,
+from common.fit_primitives import (EDGE_MAX_BUCKETS, EDGE_MAX_SHIFT, MAX_POS_ERR, MAX_SIGMA, N_CORE_BUCKETS, SIGMA_WINDOW, linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed,
                                      fit_asym_gaussian, line_terms, add_window_offset)
 from common.io import atomic
 
-SAMPLE_NS = 0.16            # AD sample interval [ns] (trailer[2]); every trace step assumes it (`fit_trace` raises on another)
+SAMPLE_NS = 0.16            # AD sample interval [ns] (trailer[2]); every trace step assumes it (`sample_ns` raises on another)
 
 # edge buckets: partly filled buckets just outside the 81-window
 EDGE_MIN_OCCUPANCY = 0.1    # AD only: peak / median core amplitude (AD empty / partial dip)
@@ -38,9 +38,6 @@ BASELINE_SAMPLES = 400
 MIN_AMP_COUNTS = 30
 BUCKET_WINDOW_NS = 8.0
 MIN_BUCKET_DIST_NS = 9.0
-WINDOW_SIGMA = 3          # stacked buckets of a trace: core window ±3σ, as the SBND chunk fits (`calib_fit_helpers.SIGMA_FIT_WINDOW`)
-MAX_POS_ERR = 5.0
-MAX_SIGMA = 5.0
 MAX_PERIOD_CHI2NDOF = 5000
 
 
@@ -122,12 +119,15 @@ def store_path(store_dir, run):
 
 def read_store(store_dir, runs):
     """Stored entries of `runs` (one npz per DAQ run): run, event (−1 = time-sampled), ts_ns (query time),
-    status (1 record / 0 no record), clock_ms, dt_ms, samples (zeros if no record), trailer."""
+    status (1 record / 0 no record), clock_ms, dt_ms, samples (zeros if no record), trailer; one entry per key (run, event, ts_ns), the first
+    stored copy (as `ad_response.ad_term_products`)."""
     def load(p):
         with np.load(p) as z:
             return dict(z)
     parts = [load(store_path(store_dir, r)) for r in np.unique(runs) if os.path.exists(store_path(store_dir, r))]
-    return _concat([_empty_entries()] + parts)
+    e = _concat([_empty_entries()] + parts)
+    _, first = np.unique(np.stack([e['run'], e['event'], e['ts_ns']], 1), axis=0, return_index=True)
+    return _take(e, np.sort(first))
 
 
 def store_add(store_dir, new):
@@ -201,14 +201,14 @@ def trace_qc(samples):
 
 
 def _fit_bucket(t, s, valid, p, half, model):
-    """One bucket: pass 1 free-H sym on ±`half` samples (seed), pass 2 H = 0 (baseline) on ±`WINDOW_SIGMA`·σ.
+    """One bucket: pass 1 free-H sym on ±`half` samples (seed), pass 2 H = 0 (baseline) on ±`SIGMA_WINDOW`·σ.
     - Clipped samples (`valid` False) are left out of both passes
     """
     v = valid[p - half:p + half + 1]
     x, y = t[p - half:p + half + 1][v], s[p - half:p + half + 1][v]
     popt1, _, _ = fit_gaussian_windowed(x, y, y, [0, y.max(), x[np.argmax(y)], 1.5], None)
     x0, sig = popt1[2], abs(popt1[3])
-    m = np.abs(x - x0) <= WINDOW_SIGMA * sig
+    m = np.abs(x - x0) <= SIGMA_WINDOW * sig
     if m.sum() < 8:
         m = np.ones(len(x), bool)
     if model == 'sym':
@@ -249,7 +249,7 @@ EDGE_ARRAY_KEYS = ('edge_index', 'edge_positions', 'edge_pos_err', 'edge_amp', '
 def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
     """Partly filled buckets outside the core 81 on one trace → dict of `EDGE_ARRAY_KEYS`, `EDGE_WIDTH` wide, NaN-padded.
     - Candidate bucket indices k = −1, −2 … / 81, 82 … at the period line `line` = (period, `line0` = value at fit index 0); walk outward, stop at the
-      first candidate with peak < `EDGE_MIN_OCCUPANCY` × `amp_ref`, a failed `_fit_bucket`, pos err / σ > 5 ns or > 0.3 period off the line
+      first candidate with peak < `EDGE_MIN_OCCUPANCY` × `amp_ref`, a failed `_fit_bucket`, pos err / σ > `MAX_POS_ERR` / `MAX_SIGMA` or > `EDGE_MAX_SHIFT` period off the line
     """
     period, line0 = line
     found = []
@@ -267,7 +267,7 @@ def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
             except (RuntimeError, ValueError):
                 break
             if not (np.isfinite(perr[2]) and perr[2] <= MAX_POS_ERR and np.abs(popt[3:]).max() <= MAX_SIGMA
-                    and abs(popt[2] - pred) <= 0.3 * period):
+                    and abs(popt[2] - pred) <= EDGE_MAX_SHIFT * period):
                 break
             found.append((kc, popt[2], perr[2], popt[1], np.abs(popt[3:]).mean()))
     found.sort()
@@ -278,15 +278,23 @@ def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
     return out
 
 
+def sample_ns(trailer):
+    """Sample interval [ns] of a stored trace from its trailer (last entry = interval [s]; no trailer: `SAMPLE_NS`); RuntimeError unless it is finite
+    and equals `SAMPLE_NS` (every trace step assumes it)."""
+    if not len(trailer):
+        return SAMPLE_NS
+    dt_ns = float(trailer[-1]) * 1e9
+    if not (np.isfinite(dt_ns) and abs(dt_ns - SAMPLE_NS) < 1e-6):
+        raise RuntimeError(f'trace sample interval {dt_ns} ns != SAMPLE_NS = {SAMPLE_NS} ns -- the extraction assumes SAMPLE_NS')
+    return SAMPLE_NS
+
+
 def fit_trace(samples, trailer, model='sym'):
     """Per-trace calibration; returns (row dict, per-bucket dict) or raises ValueError with the reason.
     - `model`: per-bucket shape for the positions ('sym' | 'asym'); the stacked buckets are fit with both
-    - RuntimeError if the trailer sample interval is not `SAMPLE_NS` (the later steps assume it)
+    - RuntimeError if the trailer sample interval is not `SAMPLE_NS` (`sample_ns`)
     """
-    dt_ns = trailer[-1] * 1e9 if len(trailer) and 1e-11 < trailer[-1] < 1e-9 else SAMPLE_NS
-    if abs(dt_ns - SAMPLE_NS) > 1e-6:
-        raise RuntimeError(f'trace sample interval {dt_ns} ns != SAMPLE_NS = {SAMPLE_NS} ns -- the extraction assumes SAMPLE_NS')
-    t = np.arange(len(samples)) * dt_ns
+    t = np.arange(len(samples)) * sample_ns(trailer)
     y = samples.astype(float)
     s = y - np.median(y[:BASELINE_SAMPLES])
     rms = y[:BASELINE_SAMPLES].std()
@@ -329,7 +337,7 @@ def fit_trace(samples, trailer, model='sym'):
 
     ox, oy, on = stacked_profile(t, s, pos, period, valid)
     try:
-        osym, oc, om = fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], WINDOW_SIGMA)
+        osym, oc, om = fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], SIGMA_WINDOW)
         oasym, oac = fit_asym_gaussian(ox, oy, oy, om, osym)
     except RuntimeError:
         raise ValueError('stacked bucket fit failed')

@@ -16,11 +16,11 @@ from common.samples import c1_c2, c1_fit, c2_fold, mc_preselected, CORE_N
 from extraction import s2_moments
 
 
-def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out, entries):
+def s2_inputs(data, chunks):
     """`data` (`extraction_inputs.segment_inputs`: grid per segment), `chunks` (`extraction_inputs.select_chunks`: AD-matched time chunks, index = CSV row
-    = `calib_chunk`), input paths, `out` = the `data_mc` output folder (applied-calibration cache and bias correction CSVs, shared with `data_mc/`), `entries`
-    = the entry cache folder → dict(stk {key: dict(var, LmR, m4, n, W (window half-width), evar (error of var))}, dnu)."""
-    samples.set_paths(ntuple, calib_csv, mc_tree, out, entries)
+    = `calib_chunk`); paths = the caller's `samples.set_paths` (the `data_mc` output folder: applied-calibration cache and bias correction CSVs, shared
+    with `data_mc/`) → dict(stk {key: dict(var, LmR, m4, n, W (window half-width), evar (error of var))}, nu_lag = MC proton → ν time per slice, median
+    removed [ns])."""
     cells = read('data')
     stk = {}
     for run in sorted({k[0] for k in chunks}):
@@ -41,5 +41,5 @@ def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out, entries):
         del d
     m, _, _ = mc_preselected(samples.mc_slices())
     V = values(m)
-    dn = m['mc_time_offset_ns'].values[np.isfinite(V['pp']) & np.isfinite(V['ph'])]
-    return dict(stk=stk, dnu=dn - np.median(dn))
+    lag = m['mc_time_offset_ns'].values[np.isfinite(V['pp']) & np.isfinite(V['ph'])]
+    return dict(stk=stk, nu_lag=lag - np.median(lag))

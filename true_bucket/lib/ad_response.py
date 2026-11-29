@@ -39,7 +39,7 @@ AD_FWD_N = 2.5                     # `ad_fit_fwd` nominal window ±n · σ_AD: t
 AD_B_MIN = 1.8                     # lower bound of βL, βR of the AD b fits (`AD_PAR`): b tuned on SBND data has β 1.85-2.35, lowest − 2 σ = 1.82
 AD_B_COND = dict(beta=(AD_B_MIN, 2.4), rmax=1.0, pos=0.3, shared=True)     # conditions of the true bucket b (`ad_cond_fits`): βL, βR range; σL / σR ≤ rmax; |mean of b + kernel mean − group centroid| ≤ pos [ns]; βL, βR, σL / σR shared along the spill (width, x₀, A per group)
 AD_B_S2_CONFIGS = ('2.1',)          # AD configs whose b gets the symmetric width s² (`b_smear`): corrects the 1 MΩ kernel H only (H as fitted, τ_in not measurable on the AD), 50 Ω: s² = 0; s² tuned in `errors.ipynb` (`extraction.s2_tune`) so that the SBND detector width of these segments equals the error-weighted mean of the 50 Ω segments; effective, not an AD measurement
-AD_B_TIE = False                   # AD agg2 b fits (`ad_fit_fwd`, `fit_ad_taps`, `group_mixture`): True = βL = βR one β per segment, False = βL, βR free per side
+AD_B_TIE = False                   # AD agg2 b fits (`ad_fit_fwd`, `fit_ad_taps`; not the mixture refit `extraction._mix_on_grid`, βL, βR always free): True = βL = βR one β per segment, False = βL, βR free per side
 AD_H1M_HANDLE = ((2, 'normal_a'), (2, 'normal_b'))   # 1 MΩ handle: Run 2 normal_a (AD config 2.1 traces, 1 MΩ) vs normal_b (AD config 2.2, 50 Ω)
 AD_H1M = dict(config='2.1', base='2.2', n_echo=3, t_echo=(2.5, 16.0), half=9.4)
 """1 MΩ kernel H (`h1m_response`, `fit_ad_h1m`): R_AD(config) = R_AD(base) ⊗ H; H fitted on the raw Normal handle (2.1 vs 2.2 traces) on |x − peak| ≤ half,
@@ -373,7 +373,7 @@ def fit_ad_taps_3b(D, keys, rt, lam, mu, scope, echoes, rc, share, tol=AD_TAPS_3
 
 
 PAR = dict(sl=(1.1, .2, 4), sr=(1.3, .2, 4), bl=(2.0, 1.0, 6.0), br=(2.0, 1.0, 6.0), xa=(0, -3, 3), aa=(.2, 0, 10))   # (start, low, high): b (`B_PARS`), group x0, amplitude
-AD_PAR = dict(PAR, bl=(PAR['bl'][0], AD_B_MIN, PAR['bl'][2]), br=(PAR['br'][0], AD_B_MIN, PAR['br'][2]))     # AD b fits (`ad_fit_fwd`, `fit_ad_taps`): β ≥ `AD_B_MIN`
+AD_PAR = dict(PAR, bl=(PAR['bl'][0], AD_B_MIN, PAR['bl'][2]), br=(PAR['br'][0], AD_B_MIN, PAR['br'][2]))     # AD b fits (`ad_fit_fwd`, `fit_ad_taps`; bounds only: `extraction._mix_on_grid`): β ≥ `AD_B_MIN`
 
 
 def bunch_shape(g, x0, p):
@@ -556,7 +556,7 @@ TERM_U = np.arange(-9.0, 9.0 + 1e-9, 0.04)   # round-trip profile grid [ns] arou
 def _term_trace(samples, trailer, p_nom=18.935):
     # one trace → (baseline PSD [counts²], V/count, S(u), R(u) per source bunch, P) or None (clipped / weak / short spill)
     v_per, off, dt = trailer
-    dt_ns = dt * 1e9 if 1e-11 < dt < 1e-9 else BIN_NS
+    dt_ns = at.sample_ns(trailer)       # raises unless SAMPLE_NS (= BIN_NS, the PSD axis of `ad_term_products`)
     if (samples >= at.ADC_MAX).any():
         return None
     y = samples.astype(float)

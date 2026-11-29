@@ -2,28 +2,29 @@
 `results.ipynb` from `true_bucket.csv`; never hand-edit the .tex files.
 
 - `results_table`: AD config, σL, σR, βL, βR and RMS with their total errors per segment
-- `error_table`: error of the RMS per source (row labels = what each variant changes: `tb_systematics`, errors.ipynb HW_VAR / ECHO_VARIANTS)
+- `error_table`: error of the RMS per source (row labels = what each variant changes: `extraction.tb_systematics`, its constants, errors.ipynb ECHO_VARIANTS)
 """
 import pandas as pd
 
 from common.segments import SEGMENTS, SEG_NAMES
+from extraction import TB_FLOOR, TB_HW_VAR, TB_SCOPE_VAR, TB_WIN_SYST
 
 TABLE_ROWS = [(r, s, '\\\\'.join(SEG_NAMES[s].split(' ', 1)) if ' ' in SEG_NAMES[s] else '\\\\' + SEG_NAMES[s]) for r, s in SEGMENTS]   # (run, seg, two-line column label)
 RUNS = sorted({r for r, _ in SEGMENTS})
-# (group heading, [(row label, CSV error column suffix)]); labels = what each variant changes (repo `tb_systematics`, errors nb HW_VAR / ECHO_VARIANTS)
+# (group heading, [(row label, CSV error column suffix)]); labels = what each variant changes (`tb_systematics` and its constants, errors nb ECHO_VARIANTS)
 ROWS = [
     ('Statistics', [('Resampling (time chunks or traces)', 'stat')]),
     ('Extraction choices', [
         ('Reflection removal', 'reflection'),
-        ('Cable and echoes (bandwidth $\\pm 10$\\,\\%, amplitudes $\\pm 20$\\,\\%)', 'hardware'),
-        ('Scope response (Butterworth order 4, 8)', 'scope'),
+        (f"Cable and echoes (bandwidth $\\pm {100 * TB_HW_VAR['bl']:.0f}$\\,\\%, amplitudes $\\pm {100 * TB_HW_VAR['ec']:.0f}$\\,\\%)", 'hardware'),
+        (f"Scope response (Butterworth order {', '.join(v.removeprefix('butter') for v in TB_SCOPE_VAR)})", 'scope'),
         ('Echo model (none, two fit methods)', 'echo model'),
         ('Taps (smoothness, lag range, AD config left out)', 'taps'),
         ('Taps procedure (joint fit)', 'taps procedure'),
         ('$H$ of AD config 2.1 ($\\tau_\\text{in}$, echo count)', 'H(2.1)'),
         ('$H$ skew term', 'H skew'),
-        ('Fit window ($\\pm 0.25\\,\\sigma_\\text{AD}$, larger side)', 'window'),
-        ('Fit error floor (1\\,\\% of group peak)', 'weights'),
+        (f"Fit window ($\\pm {(TB_WIN_SYST['hi'] - TB_WIN_SYST['lo']) / 2:.2f}\\,\\sigma_\\text{{AD}}$, larger side)", 'window'),
+        (f'Fit error floor ({100 * TB_FLOOR:.0f}\\,\\% of group peak)', 'weights'),
         ('Group alignment (mean instead of $x_{0,m}$)', 'alignment')]),
     ('\\boldmath$s^2$', [('Lowest, highest tune (AD config 2.1)', 's2')]),
     ('Time', [('Scatter between time slices', 'time')]),

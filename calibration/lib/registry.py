@@ -21,7 +21,7 @@ def check_covered(runs, covered, name):
     out = sorted({int(r) for r in runs if not covered[0] <= r <= covered[1]})
     if out:
         raise ValueError(f'{name}: runs {out[:5]}{" …" if len(out) > 5 else ""} outside the registry runs {covered[0]}-{covered[1]} -- '
-                         'add their beam conditions, splits and segment windows to the registry first (calibration/README: How to change)')
+                         'add their beam conditions, splits and segment windows to the registry first (calibration/README: Changing the calibration)')
 
 
 def segment_key(segments):
@@ -94,11 +94,14 @@ def mask(df, test):
 
 
 def assign_segments(db, ev):
-    """Segment columns on a table of fitted chunks `db`, in place; `ev` = run registry module (figures).
-    - `seg`: `ev.stack_segment` name, None if not segmented; `unsegmented`: own beam state (`ev.is_unsegmented`)
-    - Asserts no other chunk straddles a segment boundary
+    """Segment columns on a table of fitted chunks `db` (calibration CSV rows), in place; `ev` = run registry module (figures).
+    - `seg`: key of the CSV `segment` column (`ev.SEGMENT_KEY`, as every reader of the CSV), None if not segmented; `unsegmented`: own beam state
+      (`ev.is_unsegmented`)
+    - Asserts that `seg` is the registry window test (`ev.stack_segment`) and that no other chunk straddles a segment boundary
     """
-    db['seg'] = [ev.stack_segment(s, e) for s, e in zip(db['start'], db['end'])]
+    db['seg'] = [k if isinstance(k, str) else None for k in db['segment'].map(ev.SEGMENT_KEY)]
+    assert db['seg'].tolist() == [ev.stack_segment(s, e) for s, e in zip(db['start'], db['end'])], \
+        'CSV segment column differs from the registry segment windows -- rerun calibration/calibration.ipynb'
     db['unsegmented'] = mask(db, ev.is_unsegmented)
     assert (db['seg'].notna() | db['unsegmented']).all(), 'chunk straddles a segment boundary'
     return db

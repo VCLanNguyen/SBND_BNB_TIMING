@@ -19,7 +19,7 @@ from common import entries, section_libs
 from common.entries import CORR_COLS, KEY, PLOT_COLS, PRESEL_COLS, T_reco
 from common.fit_primitives import N_CORE_BUCKETS
 from common.io import NO_VALUE, TREE, atomic, clear_stamp, file_stamp, md5, stamp_matches, write_stamp
-from common.segments import period
+from common.segments import check_registry, period
 
 NTUPLE = {1: None, 2: None}     # data ntuple per run
 
@@ -38,13 +38,17 @@ def need(p, what):
 
 
 def calib_repo():
-    """Calibration modules (`calibration/lib`, put on `sys.path` by `common.section_libs`): (stacking, calib_fit_helpers, {run: registry})."""
+    """Calibration modules (`calibration/lib`, put on `sys.path` by `common.section_libs`): (stacking, calib_fit_helpers, {run: registry}); the registries
+    checked against `common.segments.SEGMENTS` (`check_registry`)."""
     section_libs.add('calibration')
     import calib_fit_helpers
     import event_timestamps_run1
     import event_timestamps_run2
     import stacking
-    return stacking, calib_fit_helpers, {1: event_timestamps_run1, 2: event_timestamps_run2}
+    regs = {1: event_timestamps_run1, 2: event_timestamps_run2}
+    for run, ev in regs.items():
+        check_registry(run, ev)
+    return stacking, calib_fit_helpers, regs
 
 
 _CALIB = {}
@@ -149,7 +153,7 @@ MC_P = 18.936                                              # MC generator bucket
 
 C_CM_PER_NS = 29.9792458
 
-CORE_N = 2.5                                               # core window ± this × σ: Step C1 fit, every core comparison (one home)
+CORE_N = 2.5                                               # core window ± this × σ (one home): Step C1 fit, s² tune, bias-correction x0 window, Data/MC fine-bin core, segment stack fit
 
 BIN_W = 0.5                                                # C1 fit bins ≈ this [ns], whole number per P
 
