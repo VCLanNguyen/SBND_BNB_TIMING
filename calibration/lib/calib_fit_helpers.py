@@ -20,13 +20,13 @@ from common.fit_primitives import (EDGE_MAX_BUCKETS, N_CORE_BUCKETS, linear, gau
 # fit config
 SIGMA_FIT_WINDOW = 3          # chunk σ and skewness: core window ±3σ, as the RWM trace fits (`ad_trace.WINDOW_SIGMA`), compared chunk by chunk
 PERIOD_WEIGHTED = True
-POISSON_WEIGHT = True
+POISSON_WEIGHT = True         # per-bucket fits (Steps 3, 5) and the stacked-bunch fits of σ and skewness (`fit_stacked_bunch`)
 
 # edge buckets: partly filled buckets just outside the 81-bucket window
 EDGE_MAX_PVALUE = 1e-4      # SBND: Poisson excess over the background; ≈ 600 edge candidates per run → ≈ 0.06 false
 EDGE_SIG_HALF = 4           # SBND significance window: ±4 bins (1-ns bins) of the period-line position
 EDGE_KEYS = ('edge_index', 'edge_positions', 'edge_pos_err')
-SKEW_KEYS = ('sigma_l', 'sigma_l_err', 'sigma_r', 'sigma_r_err')   # asym fit to the stacked bunch (`fit_bunch_skew`)
+SKEW_KEYS = ('sigma_l', 'sigma_l_err', 'sigma_r', 'sigma_r_err')   # asym fit to the stacked bunch (`fit_stacked_bunch`)
 
 
 def load_entries(run):
@@ -300,40 +300,26 @@ def _stacked_background_H(data, xp, window_sigma=3, nbins=39, target_bin_width=1
     return H_pooled * (target_bin_width / obin_width) / ((xp[-1] - xp[0]) / np.median(np.diff(xp)))
 
 
-def fit_bunch_sigma(data, positions, window_sigma=3, nbins=39, spill_period=None):
-    """Bunch width σ: every entry's residual to its nearest bucket (`positions`), stacked, symmetric Gaussian fit.
-    - `window_sigma`: core refit within ±`window_sigma`·σ (`fit_gaussian_windowed`)
+def fit_stacked_bunch(data, positions, window_sigma=3, nbins=39, spill_period=None, poisson_weight=True):
+    """Bunch width σ and skewness of one chunk: every entry's residual to its nearest bucket (`positions`), stacked, both fits in one window with
+    Poisson weights (`poisson_weight`; errors from the fit covariance, unscaled).
+    - Symmetric Gaussian, then refit within ±`window_sigma`·σ (`fit_gaussian_windowed`) → σ, its error, χ²/ndof; a failure raises
+    - `asymmetric_gaussian` on the same window, seeded from the symmetric fit → `SKEW_KEYS` (NaN if it fails: the chunk is never skipped for it)
     - `spill_period`: entry window of `_stacked_residual_histogram` (None = first … last bucket position)
-    - Returns (sigma, sigma_err, chi2ndof)
+    - Returns (sigma, sigma_err, chi2ndof, skew dict)
     """
-    xp = np.sort(np.asarray(positions))
     obins_mid, ohist, oraw_counts, obin_width, xp, resid = \
-        _stacked_residual_histogram(data, xp, nbins, spill_period=spill_period)
-
-    oguess = [0, max(ohist), 0, 2]
-    opopt, opcov, omask = fit_gaussian_windowed(obins_mid, ohist, oraw_counts, oguess, window_sigma)
-    sigma = abs(opopt[3])
-    sigma_err = np.sqrt(np.diag(opcov)[3])
-    sigma_chi2ndof = gaussian_chi2ndof(obins_mid, oraw_counts, obin_width, opopt, omask)
-    return sigma, sigma_err, sigma_chi2ndof
-
-
-def fit_bunch_skew(data, positions, window_sigma=3, nbins=39, poisson_weight=False, spill_period=None):
-    """Bunch skewness: the stacked bunch of `fit_bunch_sigma` fitted with `asymmetric_gaussian` → `sigma_l` / `sigma_r` (+ `_err`).
-    - Poisson-weighted symmetric fit sets the core window and the start values; the asym fit uses the same window
-    - NaN if a fit fails (the chunk is never skipped for it)
-    """
+        _stacked_residual_histogram(data, np.sort(np.asarray(positions)), nbins, spill_period=spill_period)
+    opopt, opcov, omask = fit_gaussian_windowed(obins_mid, ohist, oraw_counts, [0, max(ohist), 0, 2], window_sigma, poisson_weight=poisson_weight)
+    sigma, sigma_err = abs(opopt[3]), np.sqrt(np.diag(opcov)[3])
+    chi2ndof = gaussian_chi2ndof(obins_mid, oraw_counts, obin_width, opopt, omask)
     try:
-        obins_mid, ohist, oraw_counts, obin_width, xp, resid = \
-            _stacked_residual_histogram(data, positions, nbins, spill_period=spill_period)
-        oguess = [0, max(ohist), 0, 2]
-        opopt_sym, _, omask = fit_gaussian_windowed(obins_mid, ohist, oraw_counts, oguess, window_sigma,
-                                                     poisson_weight=poisson_weight)
-        popt, pcov = fit_asym_gaussian(obins_mid, ohist, oraw_counts, omask, opopt_sym, poisson_weight=poisson_weight)
+        popt, pcov = fit_asym_gaussian(obins_mid, ohist, oraw_counts, omask, opopt, poisson_weight=poisson_weight)
+        errs = np.sqrt(np.diag(pcov))
+        skew = {'sigma_l': abs(popt[3]), 'sigma_l_err': errs[3], 'sigma_r': abs(popt[4]), 'sigma_r_err': errs[4]}
     except Exception:
-        return dict.fromkeys(SKEW_KEYS, np.nan)
-    errs = np.sqrt(np.diag(pcov))
-    return {'sigma_l': abs(popt[3]), 'sigma_l_err': errs[3], 'sigma_r': abs(popt[4]), 'sigma_r_err': errs[4]}
+        skew = dict.fromkeys(SKEW_KEYS, np.nan)
+    return sigma, sigma_err, chi2ndof, skew
 
 
 SKIP_COLS = ['start', 'end', 'entries', 'reason', 'runs']
@@ -351,7 +337,7 @@ def build_fine_chunks(fine_base, df, target_entries, min_entries, weighted_perio
     - `recovery_min_entries`: chunks between it and `min_entries` are kept if they pass the guards
     - Edge buckets (`fit_edge_buckets`) fitted after the period line; core 81, period and intercept unchanged;
       `window_offset` / `intercept` (`add_window_offset`) on top
-    - σ (`fit_bunch_sigma`) and skewness (`fit_bunch_skew`): stack of every saved bucket (core + edges), entries in
+    - σ and skewness (`fit_stacked_bunch`, Poisson-weighted, one window): stack of every saved bucket (core + edges), entries in
       first − P/2 … last + P/2 (spill window)
     - Returns (fine_df, skipped, skipped_reasons); `calibration_table` turns them into the calibration CSV
     - `skipped_reasons`: (start, end, entries, reason, runs) per skipped chunk (`SKIP_COLS`)
@@ -375,12 +361,10 @@ def build_fine_chunks(fine_base, df, target_entries, min_entries, weighted_perio
         saved_pos = np.sort(np.concatenate([xp_arr, edges['edge_positions']]))
 
         try:
-            sigma, sigma_err, sigma_chi2ndof = fit_bunch_sigma(chunk['uncalib_time_ns'], saved_pos,
-                                                               window_sigma=sigma_fit_window, spill_period=period)
+            sigma, sigma_err, sigma_chi2ndof, skew = fit_stacked_bunch(chunk['uncalib_time_ns'], saved_pos, window_sigma=sigma_fit_window,
+                                                                       spill_period=period, poisson_weight=poisson_weight)
         except Exception as e:
             return None, f'sigma fit: {e}'
-        skew = fit_bunch_skew(chunk['uncalib_time_ns'], saved_pos, window_sigma=sigma_fit_window,
-                              poisson_weight=poisson_weight, spill_period=period)
 
         return {
             'run': sorted(chunk['run'].unique().tolist()),
