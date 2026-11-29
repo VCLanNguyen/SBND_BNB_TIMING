@@ -131,7 +131,7 @@ def read_store(store_dir, runs):
 
 
 def store_add(store_dir, new):
-    """Merge `new` entries into the per-run files; key (run, event, ts_ns), existing entries kept."""
+    """Merge `new` entries into the per-run files; key (run, event, ts_ns), existing entries kept (one copy per key, as `read_store`)."""
     os.makedirs(store_dir, exist_ok=True)
     for run in np.unique(new['run']):
         old = read_store(store_dir, [run])

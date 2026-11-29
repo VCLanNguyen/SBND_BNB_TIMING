@@ -195,7 +195,8 @@ def check_errors_stamp(tune):
     except (OSError, ValueError, KeyError):
         ok = False
     if not ok:
-        raise RuntimeError(f'{out_file(ERRORS_STAMP)}: errors.ipynb products missing, partly rewritten or made from other caches -- rerun errors.ipynb')
+        raise RuntimeError(f'{out_file(ERRORS_STAMP)}: errors.ipynb products missing, partly rewritten, made from other caches or stamped in an '
+                           'older format -- rerun errors.ipynb')
     if st['tune'] != json.loads(json.dumps(tune)):
         raise RuntimeError(f'{out_file(ERRORS_STAMP)}: errors.ipynb s² tune made from another calibration CSV, ntuple, MC ntuple or data bias '
                            'correction -- rerun errors.ipynb, then results.ipynb and figures.ipynb')

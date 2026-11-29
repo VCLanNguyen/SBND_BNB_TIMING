@@ -99,6 +99,7 @@ def assign_segments(db, ev):
       (`ev.is_unsegmented`)
     - Asserts that `seg` is the registry window test (`ev.stack_segment`) and that no other chunk straddles a segment boundary
     """
+    assert (db['skip_reason'] == '').all(), 'assign_segments takes fitted chunks only (load_calibration(include_bad=False))'
     db['seg'] = [k if isinstance(k, str) else None for k in db['segment'].map(ev.SEGMENT_KEY)]
     assert db['seg'].tolist() == [ev.stack_segment(s, e) for s, e in zip(db['start'], db['end'])], \
         'CSV segment column differs from the registry segment windows -- rerun calibration/calibration.ipynb'

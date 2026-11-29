@@ -52,6 +52,8 @@ def _check_errors_stamp():
         st = json.load(f)
     if st.get('md5', {}).get('DENS') != md5(TRUE_BUCKET) or st.get('md5', {}).get('VAR') != md5(TRUE_BUCKET_VARIANTS):
         raise ValueError(f'{st_path} does not describe {TRUE_BUCKET} / {TRUE_BUCKET_VARIANTS} (rewritten since?) -- rerun true_bucket/errors.ipynb')
+    if 'tune' not in st:
+        raise ValueError(f'{st_path}: stamp in an older format (no s² tune inputs) -- rerun true_bucket/errors.ipynb (then results, figures)')
     if st.get('tune') != json.loads(json.dumps(bias_correction.tune_stamp())):
         raise ValueError(f'{TRUE_BUCKET}: s² tune made from another calibration CSV, ntuple, MC ntuple or data bias correction -- rerun '
                          'true_bucket/errors.ipynb (then results, figures)')
