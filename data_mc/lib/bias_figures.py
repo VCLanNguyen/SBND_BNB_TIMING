@@ -271,6 +271,10 @@ def _map_fig(td, tm):
                 axes[i, j].set_title(f'{lo:g}–{hi:g} cm', pad=2, fontsize=6)
             if j == 0:
                 axes[i, j].set_ylabel(lab, fontsize=6)
+    x_lo, x_hi = axes[0, 0].get_xlim()
+    t = [x for x in axes[0, 0].get_xticks() if x_lo <= x <= x_hi]
+    if len(t) > 2:   # narrow panels: keep the outer ticks so their labels don't overlap
+        axes[0, 0].set_xticks(t[::len(t) - 1])
     fig.colorbar(pm, ax=axes, label='Shift [ns]', pad=0.015, fraction=0.03)
     fig.supxlabel(LAB[u], fontsize=7, y=0.0)
     fig.text(0.035, 0.5, LAB[v], rotation=90, va='center', ha='center', fontsize=7)
