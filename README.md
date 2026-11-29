@@ -43,9 +43,9 @@ TRUE_BUCKET_VARIANTS = '/path/to/true_bucket_variants.npz'
 
 | File | What | `config.py` | md5 |
 |---|---|---|---|
-| `run1_calibration.csv`, `run2_calibration.csv` | calibration CSVs (`calibration.ipynb` output) | `CALIB_CSV` | `fd22224e055cbedb71b5225cc169ca97`, `a0dd95dcdb4043549a027c2bf2b13fa1` |
-| `true_bucket_density.npz` | true bucket b per segment, s² included (`errors.ipynb` output) | `TRUE_BUCKET` | `583dc7b835e4ec32ae4f6c6c1ddffc58` |
-| `true_bucket_variants.npz` | b of every error variant (`errors.ipynb` output) | `TRUE_BUCKET_VARIANTS` | `5fa7407c23a067d231233b1bd9aad9d3` |
+| `run1_calibration.csv`, `run2_calibration.csv` | calibration CSVs (`calibration.ipynb` output) | `CALIB_CSV` | `c42556d92c6baea1ea59a46df497f40d`, `75c0cc15267aa93b04d6131e8348c88c` |
+| `true_bucket_density.npz` | true bucket b per segment, s² included (`errors.ipynb` output) | `TRUE_BUCKET` | `f3c0f4566234110a3ae47168ac60f6f1` |
+| `true_bucket_variants.npz` | b of every error variant (`errors.ipynb` output) | `TRUE_BUCKET_VARIANTS` | `40d833252ddd1a86b21590f39b835541` |
 
 - Every notebook prints the paths it uses (`config.show`) and warns when a product's md5 differs from the shipped one
 - `TRUE_BUCKET` and `TRUE_BUCKET_VARIANTS` must come from one `errors.ipynb` run (both carry the same id; `data_mc/` raises otherwise)
@@ -80,23 +80,23 @@ for nb in calibration/calibration calibration/segmentation calibration/overview 
 done
 ```
 
-Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~72 min in total:
+Measured on a laptop (Python 3.10, 15 GB RAM), fresh clone, empty `OUT_DIR`, ~75 min in total:
 
 | Notebook | Time | Peak RAM | Writes (under `OUT_DIR`) |
 |---|---|---|---|
 | `calibration/calibration` | 1.6 min | 3.4 GB | `calibration/run{1,2}/sbnd_fine_calibration.csv`; `entries/run{1,2}/entries.npz` (ntuple entry cache of every section, first built here) |
-| `calibration/segmentation` | 13 s | 1.0 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex` |
+| `calibration/segmentation` | 13 s | 0.9 GB | `calibration/figures/calib_results_segments_run{1,2}.png`, `calibration/tables/*.tex` |
 | `calibration/overview` | 8 s | 0.3 GB | `calibration/figures/calib_results_overview.png` |
-| `calibration/apply_calibration` | 18 s | 2.3 GB | nothing (demonstration, one run: `RUN` in its Setup, 1 by default); run alone, the entry cache `entries/run<RUN>/` if missing |
-| `true_bucket/trace_fits` | 3.6 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` + their stamp `trace_fits.json` |
-| `true_bucket/true_bucket` | 9.6 min | 2.2 GB | caches (b before s²) + their input stamp `true_bucket_inputs.json` |
-| `data_mc/bias_correction` | 4.7 min | 6.0 GB | `data_mc/run{1,2}/data_entries.pkl` (applied calibration, first built here), `data_mc/bias_correction/*`, `data_mc/figures/slice_corr_*.png` |
-| `true_bucket/errors` | 45 min | 4.5 GB | s² tune (data and MC ntuples, preselection and data bias correction of `data_mc/`) → `true_bucket/true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz`, `true_bucket_density.npz`, written at the end, then their stamp `errors_inputs.json` (progress: `errors_progress.log`) |
-| `true_bucket/results` | 4 s | 0.3 GB | `true_bucket/figures/ad_results.png`, `true_bucket/tables/*.tex` |
-| `true_bucket/figures` | 1.8 min | 2.3 GB | `true_bucket/figures/ad_*.png` |
+| `calibration/apply_calibration` | 19 s | 2.2 GB | nothing (demonstration, one run: `RUN` in its Setup, 1 by default); run alone, the entry cache `entries/run<RUN>/` if missing |
+| `true_bucket/trace_fits` | 3.8 min | 1.4 GB | `true_bucket/run{1,2}/trace_fits.csv`, `trace_buckets.npz` + their stamp `trace_fits.json` |
+| `true_bucket/true_bucket` | 9.8 min | 2.1 GB | caches (b before s²) + their input stamp `true_bucket_inputs.json` |
+| `data_mc/bias_correction` | 4.5 min | 5.7 GB | `data_mc/run{1,2}/data_entries.pkl` (applied calibration, first built here), `data_mc/bias_correction/*`, `data_mc/figures/slice_corr_*.png` |
+| `true_bucket/errors` | 47 min | 4.6 GB | s² tune (data and MC ntuples, preselection and data bias correction of `data_mc/`) → `true_bucket/true_bucket.csv`, `true_bucket_cov.npz`, `true_bucket_variants.npz`, `true_bucket_density.npz`, written at the end, then their stamp `errors_inputs.json` (progress: `errors_progress.log`) |
+| `true_bucket/results` | 4 s | 0.2 GB | `true_bucket/figures/ad_results.png`, `true_bucket/tables/*.tex` |
+| `true_bucket/figures` | 1.9 min | 2.3 GB | `true_bucket/figures/ad_*.png` |
 | `true_bucket/sbnd_vs_ad` | 12 s | 0.3 GB | `true_bucket/figures/results_sbnd_vs_ad_*.png`, `true_bucket/tables/table_results_sbnd_vs_ad.tex` |
-| `data_mc/prepare_data_mc` | 1.9 min | 5.5 GB | `data_mc/figures/results_mc_build_*.png`, `results_data_mc_run{1,2}.png` |
-| `data_mc/comparison_corrected` | 2.8 min | 5.4 GB | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
+| `data_mc/prepare_data_mc` | 2.0 min | 5.4 GB | `data_mc/figures/results_mc_build_*.png`, `results_data_mc_run{1,2}.png` |
+| `data_mc/comparison_corrected` | 3.0 min | 5.5 GB | `data_mc/figures/results_data_mc_corr_run{1,2}.png` |
 
 - `true_bucket/fetch_traces.ipynb` (optional, not in the loop): rebuilds the raw-trace store from IFBeam (Fermilab network), writing only missing keys
 - Caches and products carry a stamp of their inputs (a `.json` next to them, removed before and written after them) and are rebuilt, or refused with the notebook to rerun, when an input changes:

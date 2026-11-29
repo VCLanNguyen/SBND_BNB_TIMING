@@ -33,8 +33,8 @@ TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'        
 TRACE_LIST = {run: f'{ROOT}/true_bucket/inputs/traces_run{run}.csv' for run in (1, 2)}
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
-SHIPPED_MD5 = {'CALIB_CSV 1': 'fd22224e055cbedb71b5225cc169ca97', 'CALIB_CSV 2': 'a0dd95dcdb4043549a027c2bf2b13fa1',
-               'TRUE_BUCKET': '583dc7b835e4ec32ae4f6c6c1ddffc58', 'TRUE_BUCKET_VARIANTS': '5fa7407c23a067d231233b1bd9aad9d3'}
+SHIPPED_MD5 = {'CALIB_CSV 1': 'c42556d92c6baea1ea59a46df497f40d', 'CALIB_CSV 2': '75c0cc15267aa93b04d6131e8348c88c',
+               'TRUE_BUCKET': 'f3c0f4566234110a3ae47168ac60f6f1', 'TRUE_BUCKET_VARIANTS': '40d833252ddd1a86b21590f39b835541'}
 
 # ===== below: no settings =====
 _abs = lambda p: os.path.normpath(os.path.join(ROOT, p)) if isinstance(p, str) else p
