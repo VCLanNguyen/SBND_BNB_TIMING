@@ -7,9 +7,8 @@
 """
 
 import pandas as pd
-import matplotlib.dates as mdates
 from matplotlib.legend_handler import HandlerTuple
-from matplotlib.ticker import FormatStrFormatter, NullLocator
+from matplotlib.ticker import FormatStrFormatter
 from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
 
@@ -17,7 +16,7 @@ from common.fit_primitives import asymmetric_gaussian
 import event_timestamps_run1 as _ev1
 import event_timestamps_run2 as _ev2
 from common.segments import SEG_COLORS as _SEG_COLORS, UNSTABLE_COLOR, median_3sigma, seg_labels
-from common.style import SIGMA_YLIM, style_time_axis
+from common.style import SIGMA_YLIM, time_axis
 
 ASYM_COLORS = {'L': 'blue', 'R': 'red'}   # asym fit halves: σL blue, σR red
 MAX_GAP_HOURS = 24.0                      # centre line broken across longer gaps
@@ -34,16 +33,6 @@ def plot_center_line(ax, df_sub, y_col, color, start_col='start', end_col='end')
     group = (gap_hours > MAX_GAP_HOURS).cumsum()
     for _, g in pd.DataFrame({'center': centers, 'y': d[y_col], 'group': group}).groupby('group'):
         ax.plot(g['center'], g['y'], color=color, lw=1, alpha=0.8, zorder=4)
-
-
-def time_axis(ax, xlim, fmt='%b\n%Y'):
-    """Month ticks on a date axis (`style_time_axis` + one major tick per month, no minor ticks)."""
-    style_time_axis(ax, xlim, xlabel=None, fmt=fmt)
-    ax.xaxis.set_major_locator(mdates.MonthLocator())
-    ax.xaxis.set_minor_locator(NullLocator())
-    ax.tick_params(which='both', top=False, right=True)
-    ax.tick_params(which='major', length=4, width=0.8)
-    ax.tick_params(which='minor', length=2)
 
 
 def plot_chunk_series(ax, df, col, err_col=None, color=None, center=True, center_color='tab:blue', alpha=0.3, ev=None):
@@ -87,8 +76,7 @@ def segment_series(fig, spec, d, ev, run):
     top = spec.subgridspec(2, 1, hspace=0.12)
     ax_s = fig.add_subplot(top[0])
     ax_a = fig.add_subplot(top[1], sharex=ax_s)
-    run2a = _ev2.RUN2A   # Production Run 2A (not processed, red)
-    x0 = run2a[0] if run == 2 else d['start'].min()
+    x0 = _ev2.RUN2A[0] if run == 2 else d['start'].min()
     for seg in order:
         g = d[d['seg'] == seg]
         for ax, col in ((ax_s, 'sigma'), (ax_a, 'rl_asym')):
@@ -110,12 +98,9 @@ def segment_series(fig, spec, d, ev, run):
                 line.set_linewidth(0.8)
         ev.plot_extended_downtime(ax)
         if run == 2:
-            ax.axvspan(*run2a, color='tab:red', alpha=0.1, lw=0)
+            _ev2.plot_run2a(ax, text=ax is ax_s)
         time_axis(ax, (x0, d['end'].max()))
     ax_s.tick_params(labelbottom=False)
-    if run == 2:
-        ax_s.text(run2a[0] + (run2a[1] - run2a[0]) / 2, 0.5, 'Production Run 2A\n(not processed)', transform=ax_s.get_xaxis_transform(),
-                  ha='center', va='center', color='tab:red', fontsize=7)
     ax_s.set_ylim(*SIGMA_YLIM[run])
     ax_s.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
     ax_s.set_ylabel(r'$\sigma$ [ns]')

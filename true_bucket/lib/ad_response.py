@@ -6,7 +6,7 @@
 - True bucket b = asymmetric generalised Gaussian 'agg2' (σL, σR, βL, βR; `bunch_shape`), fitted forward: A · rebin(b ⊗ R_AD) in ±`AD_FWD_N` σ_AD
 - End-of-spill probes (`ad_term_products`): b-free round-trip transfer per AD config from the listed traces (`paths.trace_list`, Step 2)
 """
-import glob
+import os
 
 import numpy as np
 import pandas as pd
@@ -18,8 +18,9 @@ import paths
 import ad_trace as at
 from common.ad_configs import AD_TERMINATION, ad_config
 from common.fit_primitives import N_CORE_BUCKETS
+from common.io import atomic
 
-BIN_NS = 0.16                      # = AD sample interval
+BIN_NS = at.SAMPLE_NS              # fit bin = AD sample interval
 SUB = 8                            # fine-grid points per bin
 MIN_AD = 5                         # good AD traces per chunk
 BL = 1.45e-8 * 1.254 * 174         # skin-effect b·l [√s]: LDF5-50A 1.254 dB/100 ft at 1 GHz × 174 ft
@@ -41,8 +42,8 @@ AD_B_S2_CONFIGS = ('2.1',)          # AD configs whose b gets the symmetric widt
 AD_B_TIE = False                   # AD agg2 b fits (`ad_fit_fwd`, `fit_ad_taps`, `group_mixture`): True = βL = βR one β per segment, False = βL, βR free per side
 AD_H1M_HANDLE = ((2, 'normal_a'), (2, 'normal_b'))   # 1 MΩ handle: Run 2 normal_a (AD config 2.1 traces, 1 MΩ) vs normal_b (AD config 2.2, 50 Ω)
 AD_H1M = dict(config='2.1', base='2.2', n_echo=3, t_echo=(2.5, 16.0), half=9.4)
-"""1 MΩ kernel H (`h1m_response`, `fit_ad_h1m`): R_AD(period) = R_AD(base) ⊗ H; H fitted on the raw Normal handle (2.1 vs 2.2 traces) on |x − peak| ≤ half,
-`n_echo` echo differences on lags `t_echo` [ns]; τ_in = `RC_TAU[period]` (datasheet capacitance, the handle cannot separate τ_in from the beam change);
+"""1 MΩ kernel H (`h1m_response`, `fit_ad_h1m`): R_AD(config) = R_AD(base) ⊗ H; H fitted on the raw Normal handle (2.1 vs 2.2 traces) on |x − peak| ≤ half,
+`n_echo` echo differences on lags `t_echo` [ns]; τ_in = `RC_TAU[config]` (datasheet capacitance, the handle cannot separate τ_in from the beam change);
 handle segments `AD_H1M_HANDLE`."""
 AD_H1M_TAU_VAR = (0.575, 0.725)    # τ_in systematic [ns]: C_IN_1M ± 1.5 pF (MSO54 tolerance); the only τ_in variants (Narrow's χ² preference not used: its b RMS ≈ the RC smearing τ_in → degenerate)
 AD_H1M_NECHO_VAR = (4,)            # echo-difference count variants of H (2 echoes: rejected by the handle, χ² 7384 vs 1014)
@@ -51,20 +52,18 @@ TAP_MIN, TAP_END = 4.0, 4.0        # AD correction-tap lags [ns]: TAP_MIN … P 
 TAP_LAM, TAP_MU = 100.0, 10.0      # 2nd-difference smoothness, ridge
 TAP_SETS = {'nominal': {}, 'strong': dict(lam=1000.0, mu=30.0), 'from5': dict(tap_min=5.0, tap_end=5.0)}   # robustness variants
 AD_TAPS_SHARE = {'1.1': '50 Ω', '1.2': '50 Ω', '1.3': '50 Ω', '2.2': '50 Ω'}
-AD_TAPS_PROC = '3b'                # `fit_ad_taps` procedure: '3b' = b per segment from the ±`AD_FWD_N` σ_AD window only, alternating with the taps on the full period (outside-window structure → shared taps, never b); 'joint' = b and taps fitted together on the full period
-AD_TAPS_3B_TOL, AD_TAPS_3B_MAX = 5e-5, 40   # 3b outer loop: max |Δ tap| to stop, max iterations
 """Taps groups of `fit_ad_taps` (AD config → group; AD configs not listed: own taps): one taps set for every 50 Ω AD config (same RWM → Heliax → splitter →
 MSO54 chain in Run 1 and Run 2), fitted on all their segments together (b per segment free) → separable from the b tails also for one-segment AD configs;
 no vertical-scale (V / count) term: echo amplitude × f null in AD config 1.3 (0.94 ± 0.06) and in the AD config 2.2 control (0.92 ± 0.08), scope σ degenerate with
 the taps; AD config 2.1 (1 MΩ) = the 50 Ω set ⊗ H (`AD_H1M`)"""
+AD_TAPS_PROC = '3b'                # `fit_ad_taps` procedure: '3b' = b per segment from the ±`AD_FWD_N` σ_AD window only, alternating with the taps on the full period (outside-window structure → shared taps, never b); 'joint' = b and taps fitted together on the full period
+AD_TAPS_3B_TOL, AD_TAPS_3B_MAX = 5e-5, 40   # 3b outer loop: max |Δ tap| to stop, max iterations
 RESP_ITER = 20                     # alternating iterations of `fit_ad_taps`
-AD_SKIP_BUCKETS = (0, 20)            # buckets left out of the groups: k = 0 = first bunch of the spill (after the notch), no bunch one bunch period earlier; k = 20 = reached by the cable round trip (2 × `CABLE_DELAY` = 21 P − 1.5 ns) of the partial edge bucket before k = 0
+RT_BUCKETS = 21                    # cable round trip in buckets: round(2 × `CABLE_DELAY` / P) for every segment P
+AD_SKIP_BUCKETS = (0, RT_BUCKETS - 1)   # buckets left out of the groups: k = 0 = first bunch of the spill (after the notch), no bunch one bunch period earlier; k = 20 = reached by the cable round trip (`rt_lag`) of the partial edge bucket before k = 0
 OV_BINS = 121                      # histogram bins per bucket (BIN_NS, ± P / 2; padded)
 N_GROUPS = 4                       # round-trip groups: buckets k = 0-20, 21-41, 42-62, 63-80 (`rt_group`)
 # AD_CONFIGS (time spans), AD_TERMINATION (scope input), ad_config: common/ad_configs.py
-"""Scope input termination per AD config (per-trace scan): gain per proton (V·ns / 1e12 p, Σ area of buckets k = 1-19 ×
-V/count ÷ E:TOR860) ≈ 18 in Run 1 (V/count 0.008 / 0.02 / 0.004) and June 2026 (0.008), ≈ 36 (× 2) in AD config 2.1 (0.04) = unterminated input; AD config 2.1
-round trip (buckets after the end of the spill ÷ their source buckets) ≈ −0.2 … −0.33 vs ≈ −0.01 at 50 Ω; 1 MΩ → 50 Ω inside the AD gap 2026-04-27 → 06-05."""
 Z0 = 50.0                          # splitter output / cable impedance [Ω]
 C_IN_1M = 13.0e-3                  # scope input capacitance at 1 MΩ [nF] (MSO54: 13.0 ± 1.5 pF typical, Tektronix 5 Series MSO datasheet)
 RC_TAU = {cfg: Z0 * C_IN_1M if t == '1 MΩ' else 0.0 for cfg, t in AD_TERMINATION.items()}
@@ -72,9 +71,15 @@ RC_TAU = {cfg: Z0 * C_IN_1M if t == '1 MΩ' else 0.0 for cfg, t in AD_TERMINATIO
 50 Ω: ≈ 0.1 ns, inside the scope response → 0."""
 
 
+def rt_lag(P):
+    """Cable round trip [ns] = `RT_BUCKETS` P − 1.5 (≈ 2 × `CABLE_DELAY`): where the reflection of a bunch lands."""
+    return RT_BUCKETS * P - 1.5
+
+
 def rt_group(P):
-    """Round-trip group per bucket k (0 … `N_GROUPS` − 1): number of cable round trips 2 `CABLE_DELAY` already arrived from earlier buckets."""
-    return np.minimum(np.arange(N_CORE_BUCKETS) // int(round(2 * CABLE_DELAY / P)), N_GROUPS - 1)
+    """Round-trip group per bucket k (0 … `N_GROUPS` − 1): number of cable round trips (`RT_BUCKETS` buckets) already arrived from earlier buckets."""
+    assert int(round(2 * CABLE_DELAY / P)) == RT_BUCKETS, f'P = {P}: cable round trip is not {RT_BUCKETS} buckets'
+    return np.minimum(np.arange(N_CORE_BUCKETS) // RT_BUCKETS, N_GROUPS - 1)
 
 
 def trace_profiles(w, g, buckets=None):
@@ -193,7 +198,7 @@ def _resp_fft(pr, m, c, r, refl=True):
 
 
 def ad_groups(d, K=None, config=None, groups=None):
-    """Segment `d` and its R_AD groups `K` [group, fine lag] (None: none) restricted to one AD config `period` and round-trip `groups` (None = all)."""
+    """Segment `d` and its R_AD groups `K` [group, fine lag] (None: none) restricted to one AD config `config` and round-trip `groups` (None = all)."""
     m = np.ones(len(d['grp_m']), bool)
     if config is not None:
         m &= d['grp_config'] == config
@@ -203,7 +208,7 @@ def ad_groups(d, K=None, config=None, groups=None):
 
 
 def ad_kernels_configs(D, keys, resps, echoes=ECHOES, bl=BL, rc=RC_TAU, h1m=None):
-    """R_AD per segment and group {key: [group, fine lag]} = cable ⊗ scope ⊗ input RC ⊗ echoes ⊗ (δ + taps), taps from `resps` {AD config: `fit_ad_response` set}
+    """R_AD per segment and group {key: [group, fine lag]} = cable ⊗ scope ⊗ input RC ⊗ echoes ⊗ (δ + taps), taps from `resps` {AD config: `fit_ad_taps` / `fit_ad_taps_3b` set}
     (each AD config its own set; no round-trip reflection: for head groups); `echoes` (tuple or {AD config: tuple}, `echoes_of`), `bl`,
     `rc` (τ or {AD config: τ}, `rc_of`): hardware variations.
     - `h1m` {AD config: (base AD config, H parameters)}: that AD config's R_AD = R_AD(base) ⊗ H (`h1m_response`; H carries the input RC τ_in), e.g. the 1 MΩ
@@ -457,7 +462,7 @@ def fit_ad_h1m(d21, d22, tau_in=None, n_echo=AD_H1M['n_echo'], start=None, half=
     tau_in = RC_TAU[AD_H1M['config']] if tau_in is None else tau_in
     g = d21['grid']
     Y1, E1, Y2, E2 = d21['grp_Y'][0], d21['grp_E'][0], d22['grp_Y'][0], d22['grp_E'][0]
-    f = np.fft.fftfreq(g.nb, BIN_NS)
+    f = np.fft.fftfreq(g.nb, g.P / g.nb)            # spacing of the bins `g.x`
     F2 = np.fft.fft(Y2)
     m = np.abs(g.x - g.x[np.argmax(Y1)]) <= half
 
@@ -580,7 +585,7 @@ def _term_trace(samples, trailer, p_nom=18.935):
             kk.append(i)
             tc.append((t[mm] * ww).sum() / ww.sum())
     P, tz = np.polyfit(kk, tc, 1)
-    D = 21 * P - 1.5                                  # round trip (2 × `CABLE_DELAY`) lands 21 buckets later
+    D = rt_lag(P)                                     # the round trip lands `RT_BUCKETS` buckets later
     tj = tz + np.arange(idx[-1] - TERM_N_RT, idx[-1] - 2) * P
     tj = tj[(tj + D + TERM_U[-1]) <= t[-1] - 1]
     if len(tj) < 8:
@@ -594,17 +599,23 @@ def ad_term_products(path):
     """b-free AD termination probes per AD config (`AD_CONFIGS`) from the listed raw traces (`paths.trace_list`, Run 1 + 2 stores, ~4 min, 0.5 GB) → `path`:
     - baseline noise PSD: first `at.BASELINE_SAMPLES` samples (before the spill), mean removed, Hann window, |FFT|² [counts²] + V/count per trace
     - end-of-spill round trip: bunch comb fitted per trace (bucket centroids → t0, P); S(u) = mean source bunch (last − `TERM_N_RT` … last − 3),
-      R(u) = the same bunches 21 P − 1.5 ns later (after the end of the spill: no direct bunch there), u = `TERM_U` (linear interpolation)
-    - S and R hold the same bunches → R / S = round-trip transfer of the scope input + splitter + Heliax + RWM end, independent of b"""
+      R(u) = the same bunches `rt_lag` later (after the end of the spill: no direct bunch there), u = `TERM_U` (linear interpolation)
+    - S and R hold the same bunches → R / S = round-trip transfer of the scope input + splitter + Heliax + RWM end, independent of b
+    - Reads only the store files of the listed runs (`paths.store_file`); a key stored twice counts once"""
     acc = {}
     for run in (1, 2):
         lst = paths.trace_list(run)
         keys = set(zip(lst['run'], lst['event'], lst['ts_ns']))
         found = set()
-        for fn in sorted(glob.glob(f'{paths.STORE[run]}/run_*.npz')):
-            with np.load(fn) as z:
-                listed = np.array([k in keys for k in zip(z['run'], z['event'], z['ts_ns'])], bool)
-                found.update(k for k, ok in zip(zip(z['run'], z['event'], z['ts_ns']), listed) if ok)
+        for daq_run in np.unique(lst['run']):
+            if not os.path.exists(paths.store_file(run, daq_run)):
+                continue
+            with np.load(paths.store_file(run, daq_run)) as z:
+                listed = np.zeros(len(z['run']), bool)                    # listed key, first copy
+                for i, k in enumerate(zip(z['run'], z['event'], z['ts_ns'])):
+                    if k in keys and k not in found:
+                        listed[i] = True
+                        found.add(k)
                 cfgs = ad_config(pd.to_datetime(z['clock_ms'].astype(np.int64), unit='ms'))      # record time
                 for i in np.where((z['status'] == 1) & listed)[0]:
                     r = _term_trace(z['samples'][i], z['trailer'][i]) if cfgs[i] else None
@@ -614,8 +625,9 @@ def ad_term_products(path):
                             acc.setdefault((cfg, name), []).append(v)
         if len(found) != len(keys):
             raise ValueError(f'Run {run}: {len(keys) - len(found)} listed traces missing from {paths.STORE[run]} -- run fetch_traces.ipynb')
-    np.savez_compressed(path, U=TERM_U, f=np.fft.rfftfreq(at.BASELINE_SAMPLES, BIN_NS),
-                        **{f'{cfg}|{name}': np.array(v, np.float32 if name in ('psd', 'S', 'R') else float) for (cfg, name), v in acc.items()})
+    with atomic(path) as tmp:
+        np.savez_compressed(tmp, U=TERM_U, f=np.fft.rfftfreq(at.BASELINE_SAMPLES, BIN_NS),
+                            **{f'{cfg}|{name}': np.array(v, np.float32 if name in ('psd', 'S', 'R') else float) for (cfg, name), v in acc.items()})
 
 
 def load_ad_term(path):

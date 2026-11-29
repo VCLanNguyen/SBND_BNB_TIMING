@@ -13,6 +13,7 @@ import pandas as pd
 
 from calib_fit_helpers import CALIB_INT_COLS, CALIB_LIST_COLS, gaussian_chi2ndof
 from common.io import NO_VALUE
+from common.samples import CORE_N
 from common.segments import chunk_mask
 from common.fit_primitives import asymmetric_gaussian, fit_asym_gaussian, fit_gaussian_windowed
 
@@ -110,8 +111,8 @@ def _asym_gaussian_chi2ndof(bins_mid, raw_counts, bin_width, popt, mask):
     return chi2 / max(mask.sum() - 5, 1)
 
 
-def stacked_bunch_fit(resid, period, window_sigma=2.5, nbins=77):
-    """Stacked calibrated times (`calib_time_ns`) of one segment → sym + asym Gaussian in a ±`window_sigma` window (2.5σ = the core of the segment comparisons; the chunk fits use ±3σ, as the RWM trace fits).
+def stacked_bunch_fit(resid, period, window_sigma=CORE_N, nbins=77):
+    """Stacked calibrated times (`calib_time_ns`) of one segment → sym + asym Gaussian in a ±`window_sigma` window (`common.samples.CORE_N` = the core of the segment comparisons; the chunk fits use ±3σ, as the RWM trace fits).
     - Returns dict: `mid`, `bw`, `n` (counts), `mask` (fit window), `xx` (curve x), `k` (density → entries / bin),
       `ps` / `es` (sym popt / errors), `chi_s`, `pa` / `ea` (asym popt / errors, σL = pa[3], σR = pa[4]), `chi_a`
     """

@@ -1,43 +1,51 @@
 """Time chunks and segments from the calibration CSV, the traces in them, and the per-segment inputs of the extraction.
 
 - Calibration CSV (`calibration/` output, one per run): one row per time chunk (start, end, period, segment number, segment status, skip reason)
-- `SEGMENT_NAMES`: segment number → name, from the calibration run registries (`calibration/lib/event_timestamps_run{1,2}.py`); the extraction uses the stable segments `ad_response.SEGMENTS` (Run 1 Before Rotation B is unstable)
-- A trace enters a segment if it is good (`qc`), unclipped and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
+- Segment number → key: the calibration run registries (`calibration/lib/event_timestamps_run{1,2}.py` `SEGMENT_KEY`); the extraction uses the stable
+  segments `common.segments.SEGMENTS` (Run 1 Before Rotation B is unstable)
+- A trace enters a segment if it is good (`qc`), unclipped, in the segment's AD config (the config of most of its traces; never a clipped one,
+  `common.ad_configs.AD_CLIPPED`) and inside one of its time chunks, and the chunk has ≥ `MIN_AD` such traces
 """
 
 import numpy as np
-import pandas as pd
 
 import paths
 from common import section_libs
-from common.ad_configs import AD_CONFIGS, ad_config
+from common.ad_configs import AD_CLIPPED, ad_config
 from common.segments import SEGMENTS, chunk_mask, period
 from ad_response import MIN_AD, AD_MAX_CLIPPED, Grid
 
-section_libs.add('calibration')                                    # Sec. 6 calibration CSV loader and run registries
+section_libs.add('calibration')                                    # calibration/ CSV loader and run registries
 import event_timestamps_run1 as _ev1  # noqa: E402
 import event_timestamps_run2 as _ev2  # noqa: E402
 from stacking import load_calibration  # noqa: E402
 
-SEGMENT_NAMES = {run: {n: s for s, n in ev.SEGMENT_NUMBER.items()} for run, ev in ((1, _ev1), (2, _ev2))}
+EV = {1: _ev1, 2: _ev2}
 
 
 def load_calibration_run(run):
-    """Fitted time chunks of the run (`calibration/lib` `load_calibration`, index = CSV row); `seg` = segment name (NaN: no segment)."""
+    """Fitted time chunks of the run (`calibration/lib` `load_calibration`, index = CSV row); `seg` = segment key (NaN: no segment); raises if a
+    segment of `SEGMENTS` has no fitted chunk or is not Stable."""
     db = load_calibration(paths.CALIB[run])
-    db['seg'] = db['segment'].map(SEGMENT_NAMES[run])
-    bad = [s for r, s in SEGMENTS if r == run and not (db.loc[db['seg'] == s, 'segment_status'] == 'Stable').all()]
-    assert not bad, f'segments not Stable in {paths.CALIB[run]}: {bad}'
+    db['seg'] = db['segment'].map(EV[run].SEGMENT_KEY)
+    segs = [s for r, s in SEGMENTS if r == run]
+    empty = [s for s in segs if not (db['seg'] == s).any()]
+    if empty:
+        raise ValueError(f'segments without a fitted time chunk in {paths.CALIB[run]}: {empty}')
+    bad = [s for s in segs if not (db.loc[db['seg'] == s, 'segment_status'] == 'Stable').all()]
+    if bad:
+        raise ValueError(f'segments not Stable in {paths.CALIB[run]}: {bad}')
     return db
 
 
 def select_chunks(run, ad_only=True):
-    """{key: dict(sel = chunk rows, ad = good unclipped trace fits with `chunk`, P = `common.segments.period` of `sel`)} for the run's segments;
-    `ad_only`: only chunks with ≥ `MIN_AD` traces. `ad['i']` = row of the trace in the Step 1 fits (and bucket npz)."""
+    """{key: dict(sel = chunk rows, ad = good unclipped trace fits of the segment's AD config with `chunk`, P = `common.segments.period` of `sel`)}
+    for the run's segments; `ad_only`: only chunks with ≥ `MIN_AD` traces. `ad['i']` = row of the trace in the Step 1 fits (and bucket npz)."""
     db = load_calibration_run(run)
-    f = pd.read_csv(paths.fits_csv(run), parse_dates=['ts'])
+    f = paths.read_fits(run)
     f['i'] = np.arange(len(f))     # row order = buckets npz
-    f = f[(f['qc'] == 'good') & (f['n_clipped'] <= AD_MAX_CLIPPED)].copy()
+    f['config'] = ad_config(f['ts'])
+    f = f[(f['qc'] == 'good') & (f['n_clipped'] <= AD_MAX_CLIPPED) & ~f['config'].isin(AD_CLIPPED + ('',))].copy()
     out = {}
     for r_, seg in SEGMENTS:
         if r_ != run:
@@ -47,6 +55,10 @@ def select_chunks(run, ad_only=True):
         fc['chunk'] = -1
         for ci, r in sel.iterrows():
             fc.loc[chunk_mask(fc, r['run'], r['start'], r['end']), 'chunk'] = ci
+        n_cfg = fc.loc[fc['chunk'] >= 0, 'config'].value_counts()
+        if not len(n_cfg):
+            raise ValueError(f'Run {run} {seg}: no good unclipped trace in its time chunks')
+        fc = fc[fc['config'] == n_cfg.index[0]]                    # the segment's AD config
         n_ad = fc['chunk'].value_counts()
         if ad_only:
             sel = sel.loc[[ci for ci in sel.index if n_ad.get(ci, 0) >= MIN_AD]]
@@ -59,9 +71,8 @@ def segment_inputs(chunks):
     out = {}
     for key, ch in chunks.items():
         ts = ch['ad']['ts'].values
-        n = pd.Series(ad_config(ts)).value_counts()
-        cfgs = [cfg for cfg in AD_CONFIGS if n.get(cfg, 0) >= MIN_AD]
-        assert len(cfgs) == 1, f'{key}: one AD config per segment, found {dict(n)}'
+        cfgs = ch['ad']['config'].unique()
+        assert len(cfgs) == 1, f'{key}: one AD config per segment, found {list(cfgs)}'
         P = np.float64(ch['P'])
         out[key] = dict(P=P, grid=Grid(P), grp_config=np.array([cfgs[0]]), ad_ts=ts, ad_sigma=ch['ad']['sigma'].values)
     return out

@@ -1,7 +1,8 @@
 """Segments as named in the tech note (Sec. "Segmentation by Bunch Width"), and the time-chunk membership rule.
 
 - `SEGMENTS`: the stable segments in time order, (run, key); Run 1 Before Rotation B is unstable (no true bucket, no Data/MC comparison)
-- `SEG_NAMES`: key → tech note name; `SEG_COLORS`: key → colour of every segment figure; `UNSTABLE_COLOR` for unstable segments
+- `SEG_NAMES`: key → tech note name; `run_segments`: the stable segments of a run → name; `SEG_COLORS`: key → colour of every segment figure;
+  `UNSTABLE_COLOR` for unstable segments and for chunks not in a segment
 - The segment time boundaries, stability and descriptions live in the calibration registry (`calibration/lib/event_timestamps_run{1,2}.py`)
 - `chunk_mask`: the one rule for what belongs to a time chunk (SBND entries, RWM traces); `period`: the one rule for the period P of a set of chunks
 """
@@ -15,6 +16,11 @@ SEG_NAMES = {'before_a': 'Before Rotation A', 'before_b': 'Before Rotation B', '
 SEG_COLORS = {'before_a': 'tab:blue', 'before_c': 'tab:olive', 'during': 'tab:orange', 'after': 'tab:purple',
               'wide': 'tab:cyan', 'normal_a': 'tab:green', 'normal_b': 'tab:brown', 'narrow': 'tab:pink'}
 UNSTABLE_COLOR = 'k'
+
+
+def run_segments(run):
+    """Stable segments of the run in time order → tech note name."""
+    return {s: SEG_NAMES[s] for r, s in SEGMENTS if r == run}
 
 
 def seg_title(run, seg):

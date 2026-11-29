@@ -1,17 +1,19 @@
 """Steps of the tech note Sec. "How to Prepare Data and MC", one function per step.
 
-- Preselection (data and MC): `preselection`; spill window: data `data_core` (81 core buckets), MC `mc_spill` (generator spill, cut on T before M2);
-  these and Steps C1 / C2: `common/samples.py` (shared with the s² tune of `true_bucket/`)
+- Preselection (data and MC): `preselection`; spill window: data `data_core` (81 core buckets; both: `common.bias_correction.data_rows`), MC `mc_spill`
+  (generator spill, cut on T before M2); these and Steps C1 / C2: `common/samples.py` (shared with the s² tune of `true_bucket/`)
 - Truth-matched slices: M1 `m1_match`, M2 `m2_true_bucket`, M3 `tdc_box`
 - Unmatched slices: U1 `u1_cosmic` (f_cos = 1), U2 `tdc_box` (own seed)
 - Data and MC: C1 `c1_fit` (Gaussian + flat inside ± `CORE_N` σ, fitted mean subtracted), C2 `c2_fold` (modulo P into [−P/2, P/2))
-- `prepare_segment`: `prepare` of one segment with its inputs (b, period, segment number); `mc_with_b`: the MC of `prepare` with another b (same
+- `prepare_segment`: `prepare` of one segment with its inputs (b, period); `mc_with_b`: the MC of `prepare` with another b (same
   random numbers), for the true bucket error band
 """
 import numpy as np
 
 import inputs
-from common.samples import preselection, data_core, T_reco, t_proton, c2_fold, c1_fit, mc_peak, segment_number, segment_period
+from common.bias_correction import data_rows
+from common.entries import T_reco
+from common.samples import t_proton, c1_c2, c2_fold, c1_fit, mc_peak, segment_period
 from common.segments import SEG_COLORS
 
 COSMIC_FRAC_MIN = 1.0                                      # U1: unmatched cosmic slice = f_cos = 1 (all deposited energy from cosmics)
@@ -45,12 +47,11 @@ def u1_cosmic(u):
     return u['tmatch_cosmic_frac'].values >= COSMIC_FRAC_MIN
 
 
-def prepare(run, seg, d, m, u, comb, P, tt, ff, seg_number):
+def prepare(run, seg, d, m, u, comb, P, tt, ff):
     """All steps for one segment → dict of the step outputs (`figures` input; `data_final`, `mc_final` = after C2):
-    data entries `d` (`samples.data_entries`), preselected MC `m`, `u`, `comb` (`samples.mc_preselected`), data period P, b (tt, ff), CSV segment number."""
+    data entries `d` (`samples.data_entries`), preselected MC `m`, `u`, `comb` (`samples.mc_preselected`), data period P, b (tt, ff)."""
     p = dict(run=run, seg=seg, P=P, comb=comb, tt=tt, ff=ff)
-    sel = data_core(d, seg_number) & preselection(d)
-    p['data_time'] = d.loc[sel, 'calib_time_ns'].values
+    p['data_time'] = data_rows(d, run, seg)['calib_time_ns'].values
     p['T'], p['t_b'] = m1_match(m)                                             # M1
     p['t_b_new'] = m2_true_bucket(len(m), tt, ff)                              # M2
     p['box'] = tdc_box(len(m))                                                 # M3
@@ -69,10 +70,10 @@ def prepare(run, seg, d, m, u, comb, P, tt, ff, seg_number):
 
 
 def prepare_segment(run, seg, d, m, u, comb):
-    """`prepare` of one segment with its inputs: b (`inputs.true_bucket`), data period P (`samples.segment_period`), CSV segment number; + `color`
+    """`prepare` of one segment with its inputs: b (`inputs.true_bucket`), data period P (`samples.segment_period`); + `color`
     (segment colour of the figures)."""
     tt, ff, _ = inputs.true_bucket(run, seg)
-    p = prepare(run, seg, d, m, u, comb, segment_period(run, seg), tt, ff, segment_number(run, seg))
+    p = prepare(run, seg, d, m, u, comb, segment_period(run, seg), tt, ff)
     p['color'] = SEG_COLORS[seg]
     return p
 
@@ -81,4 +82,4 @@ def mc_with_b(p, tt, ff):
     """MC Steps M2 → C2 of `prepare` (dict p) with another b (grid tt, density ff) and the same random numbers → MC times after Step C2."""
     matched = p['T'] - p['t_b'] + m2_true_bucket(len(p['T']), tt, ff) + p['box']
     t = np.concatenate([matched, p['mc_time'][p['mc_is_cosmic']]])
-    return c2_fold(t - c1_fit(t, p['P'], ref=mc_peak(matched))['mu'], p['P'])
+    return c1_c2(t, p['P'], ref=mc_peak(matched))

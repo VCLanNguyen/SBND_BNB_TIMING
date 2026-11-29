@@ -1,4 +1,5 @@
-"""Figures of the tech note Sec. "How to Prepare Data and MC": one figure per step (`results_mc_build_<step>.png` in `inputs.FIGURES`).
+"""Figures of the tech note Sec. "How to Prepare Data and MC": one figure per step M2, M3, U1, C1 (data, MC) and C2 (`results_mc_build_<name>.png`
+in `inputs.FIGURES`; M1 and U2 have none).
 
 - Every figure: 1-3 panels (Before | Draw | After), density or fraction per bin; MC products in the segment colour, added draws in purple,
   references in grey
@@ -9,8 +10,8 @@ import matplotlib.pyplot as plt
 
 import inputs
 from common.samples import CORE_N, MC_P, c2_fold
+from common.style import FULL, RC, save_fig
 
-from common.style import FULL, RC, DPI
 CA = 'tab:purple'                                           # added draws (t_b', δ_TDC)
 G = 'grey'                                                  # references
 W = (-10, 10)
@@ -47,8 +48,7 @@ def step(name, panels, log=False, widths=None):
         a.legend(loc='upper right', fontsize=5, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
     fig.tight_layout(w_pad=1.0)
     path = f'{inputs.FIGURES}/results_mc_build_{name}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, path)
     return path
 
 
@@ -60,7 +60,7 @@ def fig_m2(p):
 
     def b_draw(a):
         mx = hist(a, tb, "$t_b'$ draws", W, 0.25, CA)
-        a.plot(p['tt'], p['ff'] / np.trapezoid(p['ff'], p['tt']), color='k', lw=0.8, ls='--', label='$b$ (Tab. 10)')
+        a.plot(p['tt'], p['ff'] / np.trapezoid(p['ff'], p['tt']), color='k', lw=0.8, ls='--', label='$b$ (true bucket)')
         return mx
 
     def after(a):
@@ -168,6 +168,5 @@ def fig_c2(p):
     a.legend([h[i] for i in o], [l[i] for i in o], loc='upper right', fontsize=5, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
     fig.tight_layout()
     path = f'{inputs.FIGURES}/results_mc_build_c2.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, path)
     return path

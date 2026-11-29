@@ -4,6 +4,8 @@
 - `SEGMENTS` rows = (number, name, windows, status, beam state, evidence); number None = own beam state, not segmented;
   a chunk takes the innermost row with a window that contains it (`segment_row`)
 - A chunk [start, end] is inside a window (a, b) if start >= a and end <= b + `TRANSITION_SLACK` (chunk edges = its own first / last entry)
+- `COVERED_RUNS` of a registry = the runs its windows were set on; `check_covered` raises for entries outside (a registry update is needed first)
+- Figure helpers of both registries: transition chunks (`inside`, `mask`), beam downtimes > `DOWNTIME_MIN_DURATION` (`plot_downtimes`)
 """
 
 from datetime import timedelta
@@ -11,6 +13,27 @@ from datetime import timedelta
 import numpy as np
 
 TRANSITION_SLACK = timedelta(minutes=1)
+DOWNTIME_MIN_DURATION = timedelta(hours=24)   # beam downtimes shaded in the figures only if longer
+
+
+def check_covered(runs, covered, name):
+    """Raise if any run number in `runs` is outside `covered` = (first, last) run of the registry `name`."""
+    out = sorted({int(r) for r in runs if not covered[0] <= r <= covered[1]})
+    if out:
+        raise ValueError(f'{name}: runs {out[:5]}{" …" if len(out) > 5 else ""} outside the registry runs {covered[0]}-{covered[1]} -- '
+                         'add their beam conditions, splits and segment windows to the registry first (calibration/README: How to change)')
+
+
+def segment_key(segments):
+    """CSV `segment` number → segment key of a registry `SEGMENTS` table (the inverse of its `SEGMENT_NUMBER`)."""
+    return {r[0]: r[1] for r in segments if r[0] is not None}
+
+
+def plot_downtimes(ax, windows):
+    """Grey band over each beam downtime (a, b) of `windows` longer than `DOWNTIME_MIN_DURATION`."""
+    for a, b in windows:
+        if b - a > DOWNTIME_MIN_DURATION:
+            ax.axvspan(a, b, color='grey', alpha=0.3, lw=0)
 
 
 def inside(start, end, windows, slack=TRANSITION_SLACK):

@@ -8,7 +8,7 @@
 - Sources: SBND ntuple (bunch position / width per chunk), AD RWM traces, AD ELOG, SBND ECL beam checklist, DAQ run log
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import registry as _reg
 
@@ -126,6 +126,8 @@ SEGMENTS = (
      'BNB bunch-width study (DAQ log, AD ELOG); 1 chunk'),
 )
 SEGMENT_NUMBER = {r[1]: r[0] for r in SEGMENTS if r[0] is not None}
+SEGMENT_KEY = _reg.segment_key(SEGMENTS)                        # CSV segment number → key
+COVERED_RUNS = (18250, 18592)                                     # runs the windows were set on (`registry.check_covered`)
 STACK_SEGMENTS = tuple(sorted(SEGMENT_NUMBER, key=SEGMENT_NUMBER.get))
 UNSTABLE_SEGMENTS = tuple(r[1] for r in SEGMENTS if r[3] == 'Unstable')   # drawn black, not stacked
 
@@ -223,7 +225,6 @@ DOWNTIME_WINDOWS = (
     (t23_downtime_june_start, t23_downtime_june_end),
     (t25_downtime_jun26_start, t25_downtime_jun26_end),
 )
-DOWNTIME_MIN_DURATION = timedelta(hours=24)   # shaded only if longer
 
 
 def is_transition(start, end):
@@ -237,7 +238,5 @@ def transition_mask(df):
 
 
 def plot_extended_downtime(ax):
-    """Grey band over each `DOWNTIME_WINDOWS` entry longer than `DOWNTIME_MIN_DURATION`."""
-    for t_min, t_max in DOWNTIME_WINDOWS:
-        if t_max - t_min > DOWNTIME_MIN_DURATION:
-            ax.axvspan(t_min, t_max, color='grey', alpha=0.3, lw=0)
+    """Grey band over each `DOWNTIME_WINDOWS` entry longer than `registry.DOWNTIME_MIN_DURATION`."""
+    _reg.plot_downtimes(ax, DOWNTIME_WINDOWS)

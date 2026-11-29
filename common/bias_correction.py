@@ -6,14 +6,13 @@ and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/l
   `shift`: the correction per slice; `corrector`: Step C2 times → corrected times
 - `data_rows`: the data slices of one segment (preselected, 81 core buckets)
 """
-import os
 
 import numpy as np
 import pandas as pd
 
-from common import samples
-from common.io import NO_VALUE, md5, stamp_matches
-from common.samples import c1_fit, c2_fold, data_core, preselection, segment_number
+from common import entries, samples
+from common.io import NO_VALUE, file_stamp, md5, stamp_matches
+from common.samples import c1_c2, c2_fold, data_core, preselection, segment_number
 
 RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_x', 'y': 'nu_vtx_y', 'z': 'nu_vtx_z',
        'flash_y': 'bfm_flash_center_y', 'flash_z': 'bfm_flash_center_z', 'pe': 'bfm_flash_pes', 'q': 'bfm_charge_total',
@@ -22,11 +21,14 @@ RAW = {'pp': 'particle_prop_time_ns', 'ph': 'photon_prop_time_ns', 'x': 'nu_vtx_
 RAW_PLOT = {'cy': 'bfm_charge_center_y', 'cz': 'bfm_charge_center_z', 'cwy': 'bfm_charge_width_y', 'cwz': 'bfm_charge_width_z',
             'score': 'bfm_score', 'chi2': 'bfm_chi2'}   # distributions only
 
+assert set(entries.CORR_COLS) == set(RAW.values()) | {'flash_tpc'}, 'common/entries.py CORR_COLS != RAW columns + flash_tpc'
+assert set(entries.PLOT_COLS) | {'bfm_score'} == set(RAW_PLOT.values()), 'common/entries.py PLOT_COLS + bfm_score != RAW_PLOT columns'
+
 PP_MISSING = 1e6                            # propagation time ≥ this = missing (as a value ≤ `common.io.NO_VALUE`)
 
 VARS = ('ax', 'pp', 'ph', 'flash_wy', 'flash_wz', 'y', 'flash_y', 'z', 'flash_z', 'dz', 'pe', 'q', 'pe_q', 'acx', 'cwx')   # correction variables
 
-PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC distribution only (tech note App. "Variables")
+PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC distribution only (tech note App. "Data/MC Bias Correction Variables")
 
 LOG = {'pp', 'pe', 'q', 'pe_q'}             # used as log₁₀
 
@@ -41,10 +43,9 @@ def stamp_path(name):
 
 
 def input_stamp():
-    """Inputs of the correction (as the data entry cache): calibration CSV md5, ntuple path + mtime per run, MC ntuple path + mtime."""
-    return dict(csv_md5=[md5(samples.CALIB_CSV[r]) for r in (1, 2)], ntuple=[samples.NTUPLE[r] for r in (1, 2)],
-                ntuple_mtime=[os.path.getmtime(samples.NTUPLE[r]) for r in (1, 2)], mc_tree=samples.MC_TREE,
-                mc_mtime=os.path.getmtime(samples.MC_TREE))
+    """Inputs of the correction (as the data entry cache): calibration CSV md5 per run, `file_stamp` of the ntuple per run and of the MC ntuple."""
+    return dict(csv_md5=[md5(samples.CALIB_CSV[r]) for r in (1, 2)], ntuple=[file_stamp(samples.NTUPLE[r]) for r in (1, 2)],
+                mc_tree=file_stamp(samples.MC_TREE))
 
 
 def values(df, plot=False):
@@ -87,7 +88,7 @@ def cells_eval(u, v, uc, vc, x0):
 
 def shift(tab, off, V, grp, seg):
     """Shift per slice [ns] = Σ blocks (`cells_eval` per block, flash TPC `grp` and |x| band; beyond the last band → last band; value missing → 0
-    for that block) + offset of the slice's (segment `seg`, flash TPC); `V` = `values`; no offset row → NaN."""
+    for that block) + offset of the slice's (segment `seg`, flash TPC); `V` = `values`; a slice without an offset row raises."""
     grp, ax = np.asarray(grp), np.asarray(V['ax'], float)
     sh = np.zeros(len(grp))
     for _, tb in tab.groupby('block', sort=True):
@@ -101,7 +102,15 @@ def shift(tab, off, V, grp, seg):
             if m.any():
                 sh[m] += cells_eval(uv[m], vv[m], b['uc'].values, b['vc'].values, b['x0'].values)
     key = pd.Series(np.asarray(seg).astype(str)) + '|' + pd.Series(grp).astype(str)
-    return sh + key.map(dict(zip(off['seg'].astype(str) + '|' + off['grp'].astype(str), off['offset']))).astype(float).values
+    o = key.map(dict(zip(off['seg'].astype(str) + '|' + off['grp'].astype(str), off['offset']))).astype(float).values
+    if np.isnan(o).any():
+        raise ValueError(f'no bias correction offset for (segment|flash TPC) {sorted(set(key[np.isnan(o)]))[:5]} -- rerun data_mc/bias_correction.ipynb')
+    return sh + o
+
+
+def fit_md5(name):
+    """md5 of the correction CSVs of `name` (blocks, offsets): which correction a product was made with (`true_bucket/errors.ipynb` stamp)."""
+    return {f: md5(f'{folder()}/{name}_{f}.csv') for f in ('blocks', 'offsets')}
 
 
 def read(name):
@@ -121,6 +130,5 @@ def corrector(df, cells, seg, P):
     sh = shift(*cells, V, df['flash_tpc'].values.astype(int)[ok], np.full(ok.sum(), seg))
 
     def f(t):
-        t = c2_fold(t[ok] - sh, P)
-        return c2_fold(t - c1_fit(t, P)['mu'], P)
+        return c1_c2(c2_fold(t[ok] - sh, P), P)
     return f

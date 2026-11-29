@@ -54,7 +54,7 @@ def split_row_by_run(df, ts_df, target_run, split_time, ts_col='ts'):
 
     mask = df['run'].apply(lambda runs: bool(target_runs & set(runs)))
     if mask.sum() == 0:
-        print(f"run {target_run} not found, skipping")
+        print(f"WARNING: registry split run {target_run} not in the ntuple, split skipped")
         return df
 
     candidates = df.index[mask]

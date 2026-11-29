@@ -17,7 +17,7 @@ def condition_markers(ax, shutdown):
     ev1.plot_extended_downtime(ax)
     ev2.plot_narrow_bunch(ax)
     ev2.plot_extended_downtime(ax)
-    ax.axvspan(*ev2.RUN2A, color='tab:red', alpha=0.1, lw=0)
+    ev2.plot_run2a(ax)
     ax.axvspan(*shutdown, color='black', alpha=0.35, lw=0)
     ax.text(shutdown[0] + (shutdown[1] - shutdown[0]) / 2, 0.5, 'Summer 2025\nShutdown', transform=ax.get_xaxis_transform(),
             ha='center', va='center', color='white', fontsize=8, fontweight='bold')
@@ -26,7 +26,14 @@ def condition_markers(ax, shutdown):
 def conditions_handles():
     """Legend handles + labels of the beam-condition markers (`condition_markers`)."""
     return ([Patch(color='grey', alpha=0.3), Patch(color='tab:purple', alpha=0.3), Patch(color='tab:red', alpha=0.1)],
-            ['Beam Downtime >24h', 'Bunch Rotation ON / Narrow Bunch', 'Production Run 2A (not processed)'])
+            ['Beam Downtime >24h', 'Bunch Rotation ON / Narrow Bunch', ev2.RUN2A_LABEL])
+
+
+def run_spans(d1, d2):
+    """Calibration tables of Run 1 / Run 2 (`stacking.load_calibration`) → (summer shutdown = (Run 1 end, Run 2A start), {'Run 1': (start, end),
+    'Run 2': (Run 2A start, end)}): the time spans of the time-series figures (`condition_markers`, `run_labels`)."""
+    shutdown = (d1['end'].max(), ev2.RUN2A[0])
+    return shutdown, {'Run 1': (d1['start'].min(), d1['end'].max()), 'Run 2': (ev2.RUN2A[0], d2['end'].max())}
 
 
 def run_labels(ax, spans):

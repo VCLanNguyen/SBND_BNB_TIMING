@@ -1,13 +1,13 @@
-"""Figures of the tech note Sec. "Data/MC Bias Correction" and its appendices "Bias Correction Variables" and "Bias Correction Blocks" (in
-`inputs.FIGURES`).
+"""Figures of the tech note Sec. "Data/MC Bias Correction" and its appendices "Data/MC Bias Correction Variables" and "Data/MC Bias Correction
+Blocks" (in `inputs.FIGURES`).
 
 - `bias_fig`: x0 bias of one variable in data (`slice_corr_x0_bias.png`)
 - `data_mc_fig`: x0 bias per variable, data vs MC, before / after the correction (`slice_corr_x0_data_mc_{before,after}.png`)
 - `before_after_fig`: slice time before / after the correction, MC and data (`slice_corr_before_after.png`)
-- `variables_cache`: per-slice values of every variable in data and MC, cached (`OUT/bias_correction/variables.npz`) so the variables figures
-  can be redrawn without the slices
+- `variables_cache`: per-slice values of every variable in data and MC, cached (`OUT/bias_correction/variables.npz` + input stamp
+  `variables.json`, as the correction CSVs) so the variables figures can be redrawn without the slices
 - `variables_fig`: data vs MC distribution of each variable, by detector source (`slice_corr_data_mc_{tpc,tpc_charge,pds,combined}.png`)
-- `block_fig`: shift of one block, data vs MC (`slice_corr_block<NN>_<u>[_<v>].png`)
+- `block_fig`: shift of one block, data vs MC (`slice_corr_block<NN>_<u>[_<v>].png`, NN = tech note Block = CSV `block` + 1)
 """
 import os
 
@@ -17,8 +17,9 @@ import matplotlib.pyplot as plt
 import inputs
 from bias_correction_fit import WIN_N, bias_edges, bin_index, spec_of, x0_all, x0_bias, x0_cells
 from comparison import chi2_ndf, panel
-from common.bias_correction import PLOT_VARS, VARS, cells_eval, folder
-from common.style import FULL, RC, DPI
+from common.bias_correction import PLOT_VARS, VARS, cells_eval, folder, input_stamp
+from common.io import atomic, clear_stamp, stamp_matches, write_stamp
+from common.style import FULL, RC, save_fig
 
 LAB = {'ax': '|Vertex $x$| [cm]', 'pp': '$\\log_{10}$ particle prop. time [ns]', 'ph': 'Photon prop. time [ns]', 'flash_wy': 'Flash width $y$ [cm]',
        'flash_wz': 'Flash width $z$ [cm]', 'y': 'Vertex $y$ [cm]', 'flash_y': 'Flash centre $y$ [cm]', 'z': 'Vertex $z$ [cm]',
@@ -40,8 +41,7 @@ VAR_BINS, VAR_Q = 30, (0.5, 99.5)                          # variables figures: 
 
 def _save(fig, name):
     path = f'{inputs.FIGURES}/{name}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, path)
     return path
 
 
@@ -190,15 +190,20 @@ def variable_result(d, m):
 
 def variables_cache(sd=None, sm=None):
     """Per-slice values of every variable (`VARS` + `PLOT_VARS`) → {'data': {variable: array}, 'mc': {…}}: with the samples (`data_sample`,
-    `mc_sample`) written to `OUT/bias_correction/VAR_CACHE`, without read from it."""
+    `mc_sample`) written to `OUT/bias_correction/VAR_CACHE` (+ input stamp), without read from it (raises if made from other inputs)."""
     p = f'{folder()}/{VAR_CACHE}'
     vs = VARS + PLOT_VARS
     if sd is None:
+        if not stamp_matches(p[:-4] + '.json', input_stamp()):
+            raise RuntimeError(f'{p}: missing or made from other inputs -- rerun bias_correction.ipynb § 2')
         with np.load(p) as z:
             return {k: {v: z[f'{k}|{v}'] for v in vs} for k in ('data', 'mc')}
     os.makedirs(os.path.dirname(p), exist_ok=True)
+    clear_stamp(p[:-4] + '.json')
     C = {k: {v: s['V'][v] for v in vs} for k, s in (('data', sd), ('mc', sm))}
-    np.savez(p, **{f'{k}|{v}': a for k, c in C.items() for v, a in c.items()})
+    with atomic(p) as tmp:
+        np.savez(tmp, **{f'{k}|{v}': a for k, c in C.items() for v, a in c.items()})
+    write_stamp(p[:-4] + '.json', input_stamp())
     return C
 
 

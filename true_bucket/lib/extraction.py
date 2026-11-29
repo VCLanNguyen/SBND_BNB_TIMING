@@ -1,8 +1,9 @@
 """True bucket b over the whole spill (Steps 2-6) and its errors (Step 6 item 3).
 
-- Step 2, reflections per AD config (b-free): round trip (RWM ↔ scope over the Heliax, 2 × 198 ns = 21 P − 1.5 ns, lands on bucket k + 21) = FIR h(τ)
+- Step 2, reflections per AD config (b-free): round trip (RWM ↔ scope over the Heliax, `ad_response.rt_lag` = 21 P − 1.5 ns, lands on bucket k + 21) = FIR h(τ)
   fitted to the end-of-spill probes (`ad_response.ad_term_products`); short reflection (≈ 17-19 ns) = δ at T, ρ fitted on the mean trace after the last bucket
   (`reflection_models`); per trace D(t) = Y(t) − ρ D(t − T) − (h ⊛ Y)(t − 21 P + 1.5) (`bootstrap_trace`), bucket positions refit on D (`refit_positions`)
+- Constants measured on the shipped traces (`TB_RT_LEFTOVER`, `ad_response.ECHOES` / `ECHO_SETS`): other trace stores need them remeasured
 - Step 3: buckets aligned on their positions, averaged per trace into 4 groups (head = buckets k = 5-19, Groups 1-3 = k = 21-41, 42-62, 63-80; `build_groups`)
 - Steps 4-5: H (1 MΩ) and correction taps fitted, R_AD per segment (`tb_context`); per group forward fit of agg2 ⊗ R_AD under `AD_B_COND` (`tb_fits`)
 - Step 6: b = amplitude-weighted mixture of the 4 group b (`group_mixture`) ⊗ G(s²) (`b_smear`, AD configs `AD_B_S2_CONFIGS`); s² tuned on SBND data
@@ -19,14 +20,14 @@ from common.ad_configs import AD_CLIPPED, AD_CONFIGS, ad_config
 from common.fit_primitives import N_CORE_BUCKETS
 from common.segments import SEGMENTS
 from extraction_inputs import select_chunks
-from ad_response import (AD_B_TIE, BIN_NS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, rt_group, trace_profiles,
+from ad_response import (AD_PAR, BIN_NS, OV_BINS, AD_SKIP_BUCKETS, N_GROUPS, rt_group, rt_lag, trace_profiles,
                          Grid, bunch_shape, bunch_rms, ad_groups, ad_kernels_configs, ad_fit_fwd, ad_window,
                          AD_FWD_N, BL, ECHOES, AD_BOOT, AD_H1M, AD_H1M_HANDLE, AD_H1M_TAU_VAR, AD_H1M_NECHO_VAR,
-                         AD_TAPS_PROC, AD_B_MIN, fit_ad_taps, fit_ad_h1m, h1m_instrument, bunch_side_rms, resampler,
+                         AD_TAPS_PROC, fit_ad_taps, fit_ad_h1m, h1m_instrument, bunch_side_rms, resampler,
                          AD_B_COND, AD_B_S2_CONFIGS, AD_TAPS_SHARE, AD_SCOPE_FORM, TAP_LAM, TAP_MU, TAP_SETS, RC_TAU, PAR, fit_ad_taps_3b, SUB)
 
 TB_HEAD_FIRST = 5                                   # first bucket k of the head group (k = 0 … 80): k = 0-4 = bucket-filling ramp after the notch
-TB_RT_TAU = np.arange(-3.0, 15.0 + 1e-9, BIN_NS)    # round-trip FIR lags [ns] after 21 P − 1.5 (< P: no aliasing with the next bunch)
+TB_RT_TAU = np.arange(-3.0, 15.0 + 1e-9, BIN_NS)    # round-trip FIR lags [ns] after `rt_lag` (< P: no aliasing with the next bunch)
 TB_END_X = np.arange(-40.0, 130.0, BIN_NS)              # end-of-spill window [ns from the last core bunch]
 TB_SHORT_T = (14.0, 20.0)                           # short-reflection delay scan [ns]
 AD_CONFIGS_USED = tuple(cfg for cfg in AD_CONFIGS if cfg not in AD_CLIPPED)   # AD configs with traces in the extraction
@@ -64,7 +65,7 @@ def _bucket_histograms(t, s, pos, P, valid):
 
 
 def _traces(run):
-    """Yield (segment key, chunk row index j, row, baseline-subtracted samples, raw, bucket positions, amplitudes, trailing edge) for every
+    """Yield (segment key, j = row number among the segment's AD traces (`W['row']`), row, baseline-subtracted samples, raw, bucket positions, amplitudes, trailing edge) for every
     usable trace of the analysis segments (`extraction_inputs.select_chunks`); tail reference = the last bucket (core or fitted edge) above half the
     median bucket amplitude, None if a weaker bucket follows it (no clean tail)."""
     with np.load(paths.buckets_npz(run), allow_pickle=True) as bk:
@@ -147,17 +148,17 @@ def short_reflection(tail):
 
 
 def rt_delay(T, config, leftover=0.0):
-    """Fixed round-trip delay of an AD config [ns] = the probe frame of `round_trip_fir` (21 × median probe P − 1.5, `_term_trace`) + `leftover`
+    """Fixed round-trip delay of an AD config [ns] = the probe frame of `round_trip_fir` (`rt_lag` of the median probe P, `_term_trace`) + `leftover`
     (in-spill lag left after the bootstrap, step at bucket k = 21): one frame for the h fit and its use."""
-    return 21 * float(np.median(T[config]['P'])) - 1.5 + leftover
+    return rt_lag(float(np.median(T[config]['P']))) + leftover
 
 
-TB_RT_LEFTOVER = {'2.1': -0.027263}             # in-spill round-trip lag left after the bootstrap [ns]
+TB_RT_LEFTOVER = {'2.1': -0.027263}             # in-spill round-trip lag left after the bootstrap [ns], measured on the shipped AD config 2.1 traces
 
 
 def reflection_models(T, tails, configs, leftover=TB_RT_LEFTOVER):
     """{AD config: dict(h (round-trip FIR), short (δ T, ρ))} from the b-free probes; `leftover` ({AD config: ns}, {} = none) adds the fixed
-    round-trip delay `delay` (`rt_delay`) used by `bootstrap_trace`; None = per-trace 21 P − 1.5."""
+    round-trip delay `delay` (`rt_delay`) used by `bootstrap_trace`; None = per-trace `rt_lag`."""
     out = {cfg: dict(h=round_trip_fir(T, cfg)[0], short=short_reflection(tails[cfg])) for cfg in configs if cfg in tails and cfg in T}
     if leftover is not None:
         for cfg, m in out.items():
@@ -175,10 +176,10 @@ def _taps(tau0, h, shift):
 
 def bootstrap_trace(s, P, model):
     """Corrected trace D = Y − ρ D(t − T) − (h ⊛ Y)(t − d); causal time blocks < T (the first T of the spill has no short reflection); round-trip
-    delay d = `model['delay']` (fixed per AD config, `rt_delay`) or, without it, the per-trace 21 P − 1.5; optional `model` keys `s_rt`
+    delay d = `model['delay']` (fixed per AD config, `rt_delay`) or, without it, the per-trace `rt_lag`; optional `model` keys `s_rt`
     (round-trip scale, default 1) and `delta` (round-trip lag shift [ns], default 0): reflection variants of the errors."""
     D = s.copy(); n = len(s)
-    d_rt = model['delay'] if 'delay' in model else 21 * P - 1.5
+    d_rt = model['delay'] if 'delay' in model else rt_lag(P)
     kr, hr = _taps(TB_RT_TAU[0], model.get('s_rt', 1.0) * model['h'], d_rt + model.get('delta', 0.0))
     ks, hs = _taps(0.0, np.array([model['short']['rho']]), model['short']['T'])
     RT = np.convolve(s, hr)                       # RT[m] = Σ_j hr_j Y[m − j]
@@ -274,7 +275,8 @@ def _mix_on_grid(G, mix):
     # mixture density `mix` (normalised) on `G.tf` → tt (recentred on the mode), moments, agg2 refit with a free location
     tt = G.tf - G.tf[np.argmax(mix)]
     shf = lambda q: (lambda d: d / d.sum())(bunch_shape(G, q[4], dict(sl=q[0], sr=q[1], bl=q[2], br=q[3])))
-    qf = least_squares(lambda q: (shf(q) - mix) * 1e3, [1.2, 1.2, 2.2, 2.2, G.tf[np.argmax(mix)]], bounds=([.2, .2, AD_B_MIN, AD_B_MIN, -6], [5, 5, 6, 6, 6]), x_scale='jac').x
+    lo, hi = [AD_PAR[n][1] for n in ('sl', 'sr', 'bl', 'br')] + [-6], [AD_PAR[n][2] for n in ('sl', 'sr', 'bl', 'br')] + [6]   # b bounds of the AD fits, location ± 6 ns
+    qf = least_squares(lambda q: (shf(q) - mix) * 1e3, [1.2, 1.2, 2.2, 2.2, G.tf[np.argmax(mix)]], bounds=(lo, hi), x_scale='jac').x
     agg = dict(sl=qf[0], sr=qf[1], bl=qf[2], br=qf[3])
     return dict(tt=tt, ff=mix, rms=bunch_rms(dict(tt=tt, ff=mix)), agg2=agg, rms_agg2=bunch_rms(agg), **_mix_moments(tt, mix))
 
@@ -285,36 +287,34 @@ def b_smear(mix, s2, P):
     if not s2:
         return mix
     G = Grid(P)
-    m = np.asarray(mix['ff'], float)       # indexed on G.tf (tt = G.tf − mode)
-    fr = np.fft.fftfreq(len(m), G.tf[1] - G.tf[0])
-    g = np.clip(np.real(np.fft.ifft(np.fft.fft(m) * np.exp(-2 * (np.pi * fr) ** 2 * s2))), 0, None)
-    return _mix_on_grid(G, g / g.sum())
+    return _mix_on_grid(G, gconv(G.tf, mix['ff'], s2))       # `mix['ff']` indexed on G.tf (tt = G.tf − mode)
 
 
-def group_mixture(P, ps, wt, x0s=None):
-    """Amplitude-weighted mixture of per-group agg2 b `ps` (mode at 0) with weights `wt` on `Grid(P)` → dict(tt, ff (density), rms (of the mixture),
-    agg2 (σL, σR, β tied or βL / βR per `AD_B_TIE`, fitted to the mixture density), rms_agg2)."""
+def gconv(tt, ff, s2):
+    """Periodic density `ff` on its own grid `tt` ⊗ G(s2) [ns²] (FFT), clipped at 0, normalised (no recentring); the one G(s²) of the extraction."""
+    fr = np.fft.fftfreq(len(ff), tt[1] - tt[0])
+    g = np.clip(np.real(np.fft.ifft(np.fft.fft(np.asarray(ff, float) / np.sum(ff)) * np.exp(-2 * (np.pi * fr) ** 2 * s2))), 0, None)
+    return g / g.sum()
+
+
+def group_components(G, ps, wt, x0s):
+    """Weighted group b of `group_mixture` on `G.tf`: w_m · b_m (each normalised) at its x₀ (stacking frame, weighted mean x₀ removed)."""
+    w = np.asarray(wt, float); xb = float(np.sum(w * np.asarray(x0s)) / w.sum())
+    return [wi * (lambda d: d / d.sum())(bunch_shape(G, x - xb, p)) for wi, x, p in zip(w, x0s, ps)]
+
+
+def group_mixture(P, ps, wt, x0s):
+    """Amplitude-weighted mixture of per-group agg2 b `ps` with weights `wt` on `Grid(P)` (`group_components`), recentred on the mixture mode
+    → dict(tt, ff (density), rms (of the mixture), agg2 (σL, σR, βL, βR refit to the mixture with a free location), rms_agg2, side moments)."""
     G = Grid(P)
-    if x0s is not None:      # x₀ frame: each group's b where the fit placed it in the stacking frame (mean offset removed), recentred on the mixture mode; agg2 refit with a free location
-        w = np.asarray(wt, float); xb = float(np.sum(w * np.asarray(x0s)) / w.sum())
-        mix = sum(wi * (lambda d: d / d.sum())(bunch_shape(G, x - xb, p)) for wi, x, p in zip(w, x0s, ps))
-        mix = mix / mix.sum()
-        return _mix_on_grid(G, mix)
-    dens = [bunch_shape(G, 0.0, p) for p in ps]
-    mix = sum(w * d / d.sum() for w, d in zip(wt, dens))
-    shape = lambda q: bunch_shape(G, 0.0, dict(sl=q[0], sr=q[1], bl=q[2], br=q[2] if AD_B_TIE else q[3]))
-    q0, lo, hi = [ps[0]['sl'], ps[0]['sr'], ps[0]['bl']], [0.2, 0.2, 1.0], [5, 5, 6]
-    if not AD_B_TIE:
-        q0, lo, hi = q0 + [ps[0]['br']], lo + [1.0], hi + [6]
-    q = least_squares(lambda q: shape(q) / shape(q).sum() - mix, q0, bounds=(lo, hi)).x
-    agg = dict(sl=q[0], sr=q[1], bl=q[2], br=q[2] if AD_B_TIE else q[3])
-    return dict(tt=G.tf, ff=mix, rms=bunch_rms(dict(tt=G.tf, ff=mix)), agg2=agg, rms_agg2=bunch_rms(agg), **_mix_moments(G.tf, mix))
+    mix = sum(group_components(G, ps, wt, x0s))
+    return _mix_on_grid(G, mix / mix.sum())
 
 
 # ---------------- traces per segment and their corrected histograms (Steps 2-3, reflection variants) ----------------
 def segment_traces(run):
-    """Raw traces of the analysis segments once per run (traces / tail reference as `_traces`) → {key: [dict(raw (int16), pos, amp, P, chunk,
-    ts, row, last, headroom (`ADC_MAX` − max raw), period)]}: every variant is rebuilt from these without rereading the store."""
+    """Raw traces of the analysis segments once per run (traces / tail reference as `_traces`) → {key: [dict(raw (int16), pos, amp, sig (bucket σ),
+    P (period), chunk, ts, row, last, headroom (`ADC_MAX` − max raw), config (AD config))]}: every variant is rebuilt from these without rereading the store."""
     out = {}
     with np.load(paths.buckets_npz(run), allow_pickle=True) as bk:
         bsig = bk['bucket_sigma']
@@ -491,7 +491,7 @@ def ad_taps_cond(head, keys, rt, cond=AD_B_COND, lam=TAP_LAM, mu=TAP_MU, scope=A
 def tb_context(data, wb, keys=None, fitted=None):
     """Steps 3-4: groups from the corrected per-bucket histograms `wb` (`build_groups`), corrected heads, H refit on the corrected
     handle heads (`fit_ad_h1m`; R_AD uses H as fitted, `h1m_instrument`), taps refit on the corrected heads (`fit_ad_taps`, shared 50 Ω `AD_TAPS_SHARE`, then `ad_taps_cond`), kernels `KF` (no reflection term), mixture weights `WTG`
-    (AD bucket amplitude per group, all traces of the segment) → dict; `fitted` = dict(HF, RTF) of a previous call (`F_AD_FT_FITS`): no H / taps refit"""
+    (AD bucket amplitude per group, all traces of the segment) → dict; `fitted` = dict(HF, RTF) of a previous call (the `FITS` product): no H / taps refit"""
     keys = SEGMENTS if keys is None else keys
     DSF = {k: build_groups(data[k], wb[k]) for k in keys}
     HEAD = {k: ad_groups(DSF[k], groups=(0,))[0] for k in keys}
@@ -586,8 +586,8 @@ def _tb_group(d, prof, idx):
 def tb_bootstrap(ctx, wb, fits, n_boot=AD_BOOT, seed=0, level='auto'):
     """Statistical error of the true bucket b: per resample the traces of every segment are redrawn (chunk level, trace level below
     `AD_BOOT_MIN_CHUNKS`), groups rebuilt, H refit on the resampled corrected handle heads (warm start), per-group b refit (warm start),
-    mixture with the resampled amplitude weights → ({key: array [n_boot, `TB_SAVE_PARS`]} at the s² of the context, {key: [b before s² per resample]});
-    taps fixed (their choice is a systematic)."""
+    mixture with the resampled amplitude weights → ({key: array [n_boot, `TB_SAVE_PARS`]} of b before s², {key: [b before s² per resample]};
+    `with_s2` turns them into the values at the tuned s²); taps fixed (their choice is a systematic)."""
     rng = np.random.default_rng(seed)
     keys = ctx['keys']
     TP = {k: _tb_trace_profiles(ctx['DSF'][k], wb[k]) for k in keys}
@@ -630,7 +630,7 @@ def with_s2(ctx, fits, boot_pre, s2):
 
 # ---------------- s² tune (AD config 2.1 width) ----------------
 def s2_moments(x, y, W):
-    # windowed moments ±W about the iterated centroid → dict(var, LmR, m4, n)
+    # core moments ±W about the iterated centroid → dict(var, LmR, m4, n)
     c = x[np.argmax(y)]
     for _ in range(40):
         m = np.abs(x - c) <= W
@@ -642,16 +642,14 @@ def s2_moments(x, y, W):
 
 
 def _s2_smear(t, f, s2):
-    # density f on the fine grid t ⊗ G(s2) → native bins (`SUB` fine points per bin)
-    n = len(f)
-    fr = np.fft.rfftfreq(n, t[1] - t[0])
-    g = np.fft.irfft(np.fft.rfft(f / f.sum()) * np.exp(-2 * (np.pi * fr) ** 2 * max(s2, 0)), n)
-    nb = n // SUB
-    return t[:nb * SUB].reshape(nb, SUB).mean(1), np.clip(g[:nb * SUB], 0, None).reshape(nb, SUB).sum(1)
+    # density f on the fine grid t ⊗ G(s2) (`gconv`) → native bins (`SUB` fine points per bin)
+    g = gconv(t, f, max(s2, 0))
+    nb = len(f) // SUB
+    return t[:nb * SUB].reshape(nb, SUB).mean(1), g[:nb * SUB].reshape(nb, SUB).sum(1)
 
 
 def _s2_implied(t, f, st):
-    # σ_det² that makes the windowed variance of f ⊗ G(σ_det²) equal the SBND stack's (NaN: no root in 0-4 ns²)
+    # detector width² (variance of G) that makes the core variance of f ⊗ G equal the SBND stack's (NaN: no root in 0-4 ns²)
     from scipy.optimize import brentq
     fn = lambda s2: s2_moments(*_s2_smear(t, f, s2), st['W'])['var'] - st['var']
     try:
@@ -660,15 +658,8 @@ def _s2_implied(t, f, st):
         return np.nan
 
 
-def _s2_gconv(tt, ff, s2):
-    # periodic ⊗ G(s2) of a density on its own grid (no recentring: windowed moments are frame-free)
-    fr = np.fft.fftfreq(len(ff), tt[1] - tt[0])
-    g = np.clip(np.real(np.fft.ifft(np.fft.fft(ff / ff.sum()) * np.exp(-2 * (np.pi * fr) ** 2 * s2))), 0, None)
-    return g / g.sum()
-
-
-def _s2_dnu(tt, ff, dn):
-    # density ⊗ D_ν (MC true ν time at the front face − true proton time, median removed), periodic on the density grid
+def _s2_nu(tt, ff, dn):
+    # density ⊗ the MC proton → ν time at the TPC front face (true ν time − true proton time, median removed), periodic on the density grid
     h, n = tt[1] - tt[0], len(tt)
     kd = np.bincount(np.round(dn / h).astype(int) % n, minlength=n).astype(float)
     return tt, np.clip(np.real(np.fft.ifft(np.fft.fft(ff) * np.fft.fft(kd / kd.sum()))), 0, None)
@@ -676,21 +667,25 @@ def _s2_dnu(tt, ff, dn):
 
 def s2_tune(mix, inp, tuned, scan=S2_SCAN):
     """One s² for the `tuned` segments (the `AD_B_S2_CONFIGS` AD configs: AD config 2.1 wide, normal_a, narrow) from the pre-smear true bucket b `mix` {key: dict(tt, ff)}:
-    implied σ_det² per segment (b ⊗ D_ν ⊗ G vs the SBND windowed variance, `s2_inputs`, native bins); reference = error-weighted mean over the other
+    implied detector width² per segment (b ⊗ MC proton → ν time ⊗ G vs the SBND core variance, `s2_inputs`, native bins); reference = error-weighted mean over the other
     (50 Ω, s² = 0) segments, w = 1 / (SBND evar² + AD-stat²) (`inp['ead']`, `s2_ad_weights`); s² = zero of the mean (implied − reference) of the tuned segments along `scan`
     → dict(s2 (NaN: no sign change), per {seg: own zero}, ref, ref_err, chi2, ok, too_wide (no zero and the mean already < 0 at s² = 0: b wider than
     the SBND data allow without any s²))."""
     tuned = [k for k in mix if k in tuned]
     refk = [k for k in mix if k not in tuned]
-    dd = lambda tt, ff: _s2_dnu(np.asarray(tt), np.asarray(ff), inp['dnu'])
+    dd = lambda tt, ff: _s2_nu(np.asarray(tt), np.asarray(ff), inp['dnu'])
     S = {k: _s2_implied(*dd(mix[k]['tt'], mix[k]['ff']), inp['stk'][k]) for k in refk}
     w = {k: 1 / (inp['stk'][k]['evar'] ** 2 + inp['ead'][k[1]] ** 2) for k in refk}
     ref = sum(w[k] * S[k] for k in refk) / sum(w.values())
-    steps = np.array([[_s2_implied(*dd(mix[k]['tt'], _s2_gconv(np.asarray(mix[k]['tt']), np.asarray(mix[k]['ff']), s2)), inp['stk'][k]) - ref for k in tuned] for s2 in scan])
+    steps = np.array([[_s2_implied(*dd(mix[k]['tt'], gconv(np.asarray(mix[k]['tt']), np.asarray(mix[k]['ff']), s2)), inp['stk'][k]) - ref for k in tuned] for s2 in scan])
 
     def zero(y):
-        i = np.where(np.sign(y[:-1]) != np.sign(y[1:]))[0]
-        return float(np.interp(0, [y[i[0] + 1], y[i[0]]], [scan[i[0] + 1], scan[i[0]]])) if len(i) else np.nan
+        # first sign change between two finite scan points, linear interpolation (either direction)
+        i = np.where(np.isfinite(y[:-1]) & np.isfinite(y[1:]) & (np.sign(y[:-1]) != np.sign(y[1:])))[0]
+        if not len(i):
+            return np.nan
+        j = i[0]
+        return float(scan[j] + (scan[j + 1] - scan[j]) * y[j] / (y[j] - y[j + 1]))
 
     s2 = zero(steps.mean(1))
     return dict(s2=s2, per={k[1]: zero(steps[:, j]) for j, k in enumerate(tuned)}, ref=float(ref), ref_err=float(1 / np.sqrt(sum(w.values()))),
@@ -700,7 +695,7 @@ def s2_tune(mix, inp, tuned, scan=S2_SCAN):
 
 # ---------------- errors: extraction-choice variants, bootstrap, ripple ----------------
 def taps_variants_cond(head, keys, rt):
-    """Taps systematic under the b conditions (`ad_taps_cond` after every refit, as `tb_context`): 'strong' / 'from5' (`TAP_SETS`), 'leave-one-period-out'
+    """Taps systematic under the b conditions (`ad_taps_cond` after every refit, as `tb_context`): 'strong' / 'from5' (`TAP_SETS`), 'leave-one-AD-config-out'
     (each shared 50 Ω AD config with the taps fitted on the group's other AD configs) → {name: {AD config: set}}."""
     out = {}
     for n in ('strong', 'from5'):
@@ -716,7 +711,7 @@ def taps_variants_cond(head, keys, rt):
         ko = [k for k in keys if str(head[k]['grp_config'][0]) in others]
         r = ad_taps_cond(head, ko, fit_ad_taps(head, ko))
         lo[cfg] = dict(r, C={cfg: r['C'][others[0]]}, rho={cfg: r['rho'][others[0]]})
-    out['leave-one-period-out'] = lo
+    out['leave-one-AD-config-out'] = lo
     return out
 
 
@@ -774,6 +769,8 @@ def tb_systematics(ctx, data, wb, fits, hw_var, echo_variants, n_slices, s2in, t
     record('weights', f'error floor {TB_FLOOR:g} · peak', refit(floor=TB_FLOOR))
     record('alignment', 'mean-aligned mixture', refit(align='mean'))
     zs = [v for v in nom['per'].values() if np.isfinite(v)]
+    if not zs:
+        raise ValueError(f"s² tune: no per-segment zero in the scan ({nom['per']}) -- the 's2' variants need one")
     for nm, s2v in (('lowest per-segment zero', min(zs)), ('highest per-segment zero', max(zs))):
         record('s2', f'{nm} {s2v:.3f}', fits, s2=s2v)
     k21 = [k for k in keys if cfg_of[k] == AD_H1M['config']]
@@ -842,6 +839,8 @@ def tb_ripple_closure(ctx, fits, n_donor=TB_RIPPLE_DONORS, seed=11):
     for k in keys:
         s = S[k]; g, w = s['g'], s['w']
         donors = [(k2, m2) for k2 in keys if k2 != k for m2 in range(1, N_GROUPS)]
+        if len(donors) < n_donor:
+            raise ValueError(f'ripple closure: {len(donors)} donor groups < {n_donor} (needs ≥ 3 segments)')
         dv = []
         for m in range(N_GROUPS):
             (dm, km), ft = s['grp'][m], fits[k]['fg'][m]
@@ -872,6 +871,8 @@ def tb_uncertainty(nominal, syst, boot, ripple):
     out = {}
     grp = [g for g in TB_ERR_GROUPS if g not in TB_DIAG_GROUPS]
     fail = ';'.join(v['name'] for v in syst['variants'] if not v['s2_ok'])
+    if fail:
+        print(f'WARNING: s² retune failed for the variants {fail}: left out of their error groups (column s2_fail)')
     floor = ';'.join(v['name'] for v in syst['variants'] if v.get('s2_floor'))
     nom_pins = {k: v for k, v in syst.get('nominal_pins', {}).items()}
     for k, v0 in nominal.items():
@@ -938,10 +939,12 @@ def save_npz(path, prod, compress=False):
 
 
 def load_npz(path):
-    """`save_npz` file → {(run, seg): {field: value}} (numpy scalars / arrays)."""
+    """`save_npz` file → {(run, seg): {field: value}} (numpy scalars / arrays); keys without 'run|seg|' (e.g. the density id) left out."""
     out = {}
     with np.load(path) as z:
         for name in z.files:
+            if name.count('|') != 2:
+                continue
             r, s, n = name.split('|')
             out.setdefault((int(r), s), {})[n] = z[name][()]
     return out

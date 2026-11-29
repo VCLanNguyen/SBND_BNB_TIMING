@@ -3,7 +3,7 @@ time on the reconstructed position, light and charge variables.
 
 - Variables (`values`), applying a fitted correction (`read`, `shift`, `corrector`), segment slices (`data_rows`): `common/bias_correction.py` (shared with
   the s² tune of `true_bucket/`)
-- Samples: `data_sample` (data after Step C2, every segment of `comparison.SEGS` together), `mc_sample` (truth-matched MC reco time relative to
+- Samples: `data_sample` (data after Step C2, every stable segment (`common.segments.run_segments`) together), `mc_sample` (truth-matched MC reco time relative to
   its generator bucket)
 - x0 of a set of slices: `x0_cells` (mean within ± `win`, iterated); x0 bias per equal-count bin of a variable: `x0_bias`
 - Correction: `fit` = the blocks of `STRUCTURE` fitted together + one offset per segment × flash TPC (data) or per flash TPC (MC); `shift`
@@ -18,14 +18,15 @@ import pandas as pd
 import scipy.linalg as sla
 import scipy.sparse as sps
 
-from comparison import SEGS
 from common.bias_correction import LOG, corrector, data_rows, folder, input_stamp, stamp_path, values
-from common.io import write_stamp
-from common.samples import CORE_N, MC_P, T_reco, c1_fit, c2_fold, mc_peak, segment_period
+from common.entries import T_reco
+from common.io import atomic, clear_stamp, write_stamp
+from common.samples import CORE_N, MC_P, c1_c2, c1_fit, c2_fold, mc_peak, segment_period
+from common.segments import run_segments
 
 STRUCTURE = (('ax', None, False), ('pp', None, True), ('ph', None, True), ('cwx', None, True), ('pe', None, True), ('flash_wy', None, True),
              ('q', 'pe_q', True), ('flash_wz', None, True), ('acx', None, True), ('flash_y', 'y', True), ('flash_z', 'z', True),
-             ('dz', None, True))            # blocks (u, v or None, per |x| band): base curve in |x|, 1D curves, 2D maps (tech note App. "Blocks")
+             ('dz', None, True))            # blocks (u, v or None, per |x| band): base curve in |x|, 1D curves, 2D maps (tech note App. "Data/MC Bias Correction Blocks")
 X_BANDS = np.arange(0.0, 201.0, 25.0)       # |vertex x| bands of the banded blocks [cm]
 N_U, N_V = 10, 4                            # equal-count bins of a block in u (ends split, `u_edges`) and, for a 2D map, in v per u bin
 WIN_N = CORE_N                              # x0 window ± this × σ (σ = Step C1 fit of the sample)
@@ -54,15 +55,14 @@ def _sample(df, t, P, seg):
 
 
 def data_sample(D):
-    """Data slices of the bias correction: per segment of `SEGS` the preselected entries of the 81 core buckets after Step C2 (calibrated time −
+    """Data slices of the bias correction: per stable segment the preselected entries of the 81 core buckets after Step C2 (calibrated time −
     Step C1 fitted mean, folded at the segment period P), every segment together; `D` = {run: `samples.data_entries(run)`}."""
     parts = []
-    for run, segs in SEGS.items():
-        for seg in segs:
+    for run in (1, 2):
+        for seg in run_segments(run):
             d = data_rows(D[run], run, seg)
             P = segment_period(run, seg)
-            t = d['calib_time_ns'].values
-            parts.append((d, c2_fold(t - c1_fit(t, P)['mu'], P), P, f'{run}|{seg}'))
+            parts.append((d, c1_c2(d['calib_time_ns'].values, P), P, f'{run}|{seg}'))
     df = pd.concat([p[0] for p in parts], ignore_index=True)
     t = np.concatenate([p[1] for p in parts])
     P = np.concatenate([np.full(len(p[1]), p[2]) for p in parts])
@@ -74,8 +74,7 @@ def mc_sample(m):
     """MC slices of the bias correction: truth-matched preselected slices (`samples.mc_preselected`), reco time T relative to its generator bucket
     (T − Step C1 fitted mean, folded at `MC_P`); one segment 'all'."""
     T = T_reco(m)
-    t = c2_fold(T - c1_fit(T, MC_P, ref=mc_peak(T))['mu'], MC_P)
-    return _sample(m, t, MC_P, np.full(len(m), 'all'))
+    return _sample(m, c1_c2(T, MC_P, ref=mc_peak(T)), MC_P, np.full(len(m), 'all'))
 
 
 # ---------- x0 ----------
@@ -290,9 +289,11 @@ def write(s, name):
     """Cells and offsets of a fitted sample → `folder()/<name>_blocks.csv`, `<name>_offsets.csv`, then the input stamp (`stamp_path`) → paths."""
     d = folder()
     os.makedirs(d, exist_ok=True)
+    clear_stamp(stamp_path(name))
     p = (f'{d}/{name}_blocks.csv', f'{d}/{name}_offsets.csv')
-    s['tab'].to_csv(p[0], index=False)
-    s['off'].to_csv(p[1], index=False)
+    for path, df in zip(p, (s['tab'], s['off'])):
+        with atomic(path) as tmp:
+            df.to_csv(tmp, index=False)
     write_stamp(stamp_path(name), input_stamp())
     return p
 

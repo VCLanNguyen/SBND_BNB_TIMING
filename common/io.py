@@ -1,5 +1,11 @@
-"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, JSON input stamps, and the TimingCalibAna
-ntuple constants."""
+"""File helpers shared by the sections: the CSV writer (one timestamp format everywhere), the md5 of a file, JSON input stamps, atomic writes, and the
+TimingCalibAna ntuple constants.
+
+- Stamp convention: a file input = `file_stamp` (path, mtime, size); a product read from another section = its md5 as well
+- A cache or product is written to a temporary file and renamed (`atomic`); its stamp is removed before (`clear_stamp`) and written after it
+  (`write_stamp`): a crash leaves no valid-looking stamp
+"""
+import contextlib
 import hashlib
 import json
 import os
@@ -21,9 +27,27 @@ def md5(path):
     return h.hexdigest()
 
 
+def file_stamp(path):
+    """Stamp of one input file: absolute path, mtime, size."""
+    return dict(path=os.path.abspath(path), mtime=os.path.getmtime(path), size=os.path.getsize(path))
+
+
+@contextlib.contextmanager
+def atomic(path):
+    """`with atomic(path) as tmp:` write to `tmp` (same folder and extension), renamed to `path` only if the block finishes."""
+    root, ext = os.path.splitext(path)
+    tmp = f'{root}.tmp{os.getpid()}{ext}'
+    try:
+        yield tmp
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def write_csv(df, path):
     """`df.to_csv(path, index=False)` with every datetime column (datetime64 or object of Timestamps) as 'YYYY-MM-DD HH:MM:SS.fffffffff',
-    empty for NaT; other columns unchanged."""
+    empty for NaT; other columns unchanged; written atomically."""
     out = df.copy()
     for c in out.columns:
         s = out[c]
@@ -32,18 +56,27 @@ def write_csv(df, path):
         if pd.api.types.is_datetime64_any_dtype(s):
             txt = np.char.replace(np.datetime_as_string(s.values.astype('datetime64[ns]'), unit='ns'), 'T', ' ')
             out[c] = np.where(s.isna().values, '', txt)
-    out.to_csv(path, index=False)
+    with atomic(path) as tmp:
+        out.to_csv(tmp, index=False)
+
+
+def clear_stamp(path):
+    """Remove the stamp at `path` (before rewriting what it describes)."""
+    if os.path.exists(path):
+        os.remove(path)
 
 
 def write_stamp(path, stamp):
-    """JSON stamp of the inputs a cache or product was made from (`stamp` dict); written after the files it describes."""
-    with open(path, 'w') as f:
-        json.dump(stamp, f)
+    """JSON stamp of the inputs a cache or product was made from (`stamp` dict); written atomically, after the files it describes."""
+    with atomic(path) as tmp:
+        with open(tmp, 'w') as f:
+            json.dump(stamp, f)
 
 
 def stamp_matches(path, stamp):
-    """True if the JSON stamp at `path` exists and equals `stamp` (compared as written: tuples → lists)."""
-    if not os.path.exists(path):
+    """True if the JSON stamp at `path` exists, reads, and equals `stamp` (compared as written: tuples → lists)."""
+    try:
+        with open(path) as f:
+            return json.load(f) == json.loads(json.dumps(stamp))
+    except (OSError, ValueError):
         return False
-    with open(path) as f:
-        return json.load(f) == json.loads(json.dumps(stamp))

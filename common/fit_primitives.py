@@ -2,7 +2,7 @@
 
 - Line and Gaussian models, bucket finding on a histogram or trace (`find_dynamic_buckets`), windowed Gaussian and asymmetric Gaussian fits
 - Period line terms (`line_terms`), the bucket-0 unwrap (`unwrap_bucket0`) and the fixed bucket frame over time chunks / traces (`add_window_offset`)
-- `N_CORE_BUCKETS`: filled (core) buckets per spill, k = 0 … 80 (84 RF buckets, 3 empty for the notch)
+- `N_CORE_BUCKETS`: filled (core) buckets per spill, k = 0 … 80 (84 RF buckets, 3 empty for the notch); `EDGE_MAX_BUCKETS` edge buckets per side
 """
 import numpy as np
 import pandas as pd
@@ -10,6 +10,7 @@ from scipy.optimize import curve_fit
 from scipy.signal import find_peaks
 
 N_CORE_BUCKETS = 81                 # core buckets per spill (SBND data, RWM traces)
+EDGE_MAX_BUCKETS = 2                # partly filled edge buckets fitted per side of the core (SBND data, RWM traces)
 
 
 def linear(x, m, b):

@@ -9,12 +9,12 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
 import ad_trace as at
-from ad_response import BIN_NS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response, bunch_shape, bunch_rms
-from extraction import TB_END_X, round_trip_fir, group_mask
+from ad_response import BIN_NS, BL, ECHOES, Grid, scope_kernel, echo_kernel, h1m_response, bunch_shape, bunch_rms, rt_group
+from extraction import TB_END_X, round_trip_fir, group_components, group_mask
 from common.ad_configs import AD_TERMINATION
 from common.fit_primitives import N_CORE_BUCKETS
 from common.segments import SEG_COLORS, seg_title
-from common.style import FULL, DPI
+from common.style import FULL, save_fig
 
 FIT_COLOR = 'tab:orange'
 XLIM = (-10, 10)
@@ -29,8 +29,7 @@ K_EX, RMS_WIN = 30, 6.0                       # Step 3: example bucket (Group 1)
 def finish(fig, out, name):
     for ax in fig.axes:
         ax.grid(alpha=0.3, lw=0.5)
-    fig.savefig(f'{out}/{name}', dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, f'{out}/{name}')
     print('saved', name)
 
 
@@ -51,12 +50,12 @@ def bucket_profiles(w, g):
 
 
 def _fine_x(P):
-    xs = np.arange(-P / 2 + 0.08, P / 2, 0.16)
+    xs = np.arange(-P / 2 + BIN_NS / 2, P / 2, BIN_NS)
     return xs, type('G', (), dict(x=xs, nb=len(xs)))
 
 
 def bucket_shapes(w, P):
-    """Mean bucket shape per bucket (peak 1) on a 0.16 ns grid → (x, shapes [bucket, x], head mean)."""
+    """Mean bucket shape per bucket (peak 1) on a `BIN_NS` grid → (x, shapes [bucket, x], head mean)."""
     xs, gx = _fine_x(P)
     sp = np.nanmean(bucket_profiles(w, gx) / w['amp_med'][:, None, None], 0)
     sp = sp / np.nanmax(sp, 1, keepdims=True)
@@ -110,7 +109,7 @@ def fig_step1(rows, store_dir, out, name='ad_step1_trace_fit.png', color=SEG_COL
         raw, trl = z['samples'][i1], z['trailer'][i1]
     row, pb = at.fit_trace(raw, trl, 'sym')
     print(f"Step 1 trace: run {int(r1['run'])} event {int(r1['event'])} {r1['ts']}, sigma {row['sigma']:.4f} (fits {r1['sigma']:.4f}), P {row['period']:.4f}")
-    t = np.arange(len(raw)) * trl[-1] * 1e9
+    t = np.arange(len(raw)) * at.SAMPLE_NS             # `fit_trace` checked the trailer interval
     y = raw.astype(float) - np.median(raw[:at.BASELINE_SAMPLES])
     pos, perr, amp, sig = pb['peak_positions'], pb['peak_pos_err'], pb['bucket_amp'], pb['bucket_sigma']
     fig, axes = plt.subplots(1, 3, figsize=(FULL, 2.04), constrained_layout=True, width_ratios=[1.6, 1, 1])
@@ -208,7 +207,8 @@ def fig_step3(I, configs, examples, out, name):
         rms = np.sqrt(np.nanmean((sp[K_EX] - ref)[win] ** 2))
         print(f'Step 3 {seg_title(*k)}: shape RMS of bucket {K_EX} {rms:.3f}')
         ax = fig.add_subplot(gs[0, col])
-        ax.plot(xs, ref, color='k', lw=1.0, label='Head (mean of buckets 5–19)')
+        hk = np.flatnonzero(group_mask(P, 0))
+        ax.plot(xs, ref, color='k', lw=1.0, label=f'Head (mean of buckets {hk[0]}–{hk[-1]})')
         ax.plot(xs, sp[K_EX], color=SEG_COLORS[k[1]], lw=1.0, label=f'Bucket {K_EX}')
         ax.set(xlim=(-9.5, 9.5), ylim=(-0.05, 1.35), ylabel='Amplitude [a.u.]' if col == 0 else None,
                title=f'{cfg_label(cfg)}\n{seg_title(*k)}: shape RMS of bucket {K_EX}')
@@ -224,7 +224,7 @@ def fig_step3(I, configs, examples, out, name):
         for kk in I['PKEYS'][cfg]:
             ax.plot(np.arange(N_CORE_BUCKETS), shape_rms(W[kk], P), color=SEG_COLORS[kk[1]], ls='--', lw=0.8)
             ax.plot(np.arange(N_CORE_BUCKETS), shape_rms(WB[kk], P), color=SEG_COLORS[kk[1]], lw=1.2, label=seg_title(*kk))
-        for b_ in (20.5, 41.5, 62.5):
+        for b_ in np.flatnonzero(np.diff(rt_group(P))) + 0.5:          # round-trip group boundaries
             ax.axvline(b_, color='0.4', ls=':', lw=1)
         for m, (lab, _) in enumerate(GRP):
             kr = np.flatnonzero(group_mask(P, m))
@@ -412,8 +412,7 @@ def fig_step5_illustration(I, k, out, name='ad_step5_illustration.png', m0=0):
         ax = fig.add_subplot(gs[0, 2 * c + 1])
         ax.axis('off')
         ax.text(0.5, 0.5, op, ha='center', va='center', fontsize=12, transform=ax.transAxes)
-    fig.savefig(f'{out}/{name}', dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, f'{out}/{name}')
     print('saved', name)
 
 
@@ -424,9 +423,7 @@ def fig_step6(I, keys, out, name):
     for j, k in enumerate(keys):
         f, wt = I['FIT'][k], np.asarray(I['CTX']['WTG'][k], float)
         G = Grid(I['CTX']['DSF'][k]['grid'].P)
-        x0s = np.array([fg['grp'][0][0] for fg in f['fg']])
-        xb = (wt * x0s).sum() / wt.sum()
-        comp = [w * (lambda q: q / q.sum())(bunch_shape(G, x0 - xb, fg['p'])) for w, x0, fg in zip(wt, x0s, f['fg'])]
+        comp = group_components(G, [fg['p'] for fg in f['fg']], wt, [fg['grp'][0][0] for fg in f['fg']])
         xm = G.tf - G.tf[np.argmax(f['mix_ad']['ff'])]
         fw = f['mix']
         pk_ = fw['ff'].max()

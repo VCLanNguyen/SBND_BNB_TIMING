@@ -8,23 +8,23 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 import inputs
-from common import samples
-from common.samples import BIN_W, c1_fit, fit_bins
-from common.segments import SEGMENTS, SEG_NAMES, SEG_COLORS
-from common.style import FULL, RC, DPI
+from common import samples, section_libs
+from common.samples import BIN_W, CORE_N, c1_fit, fit_bins
+from common.segments import SEG_COLORS, run_segments
+from common.style import FULL, RC, save_fig
 from steps import mc_with_b
 
-SEGS = {run: {s: SEG_NAMES[s] for r, s in SEGMENTS if r == run} for run in (1, 2)}   # stable segments, tech note names
-FINE_N = 2.5                                                # single fine bins inside the data core x0 ± this × σ
 REBIN_MIN, REBIN_FRAC = 400, 0.0025                         # outside: merged outward until ≥ max(REBIN_MIN, REBIN_FRAC × data entries)
 XLIM = (-10, 10)
 
 
 def dyn_groups(x, n, x0, sc):
-    """Index groups of the fine bins (centres x, data counts n): single bins inside x0 ± `FINE_N` σ, merged outward outside; edge leftover →
-    previous group."""
+    """Index groups of the fine bins (centres x, data counts n): single bins inside the data core x0 ± `CORE_N` σ, merged outward outside; edge
+    leftover → previous group."""
     thr = max(REBIN_MIN, REBIN_FRAC * float(np.sum(n)))
-    core = np.where(np.abs(x - x0) < FINE_N * sc)[0]
+    core = np.where(np.abs(x - x0) < CORE_N * sc)[0]
+    if not len(core):
+        raise ValueError(f'no fine bin inside the data core {x0:.2f} ± {CORE_N} × {sc:.3f} ns')
     groups = [[i] for i in core]
     for side in (range(core[0] - 1, -1, -1), range(core[-1] + 1, len(x))):
         S, g = [], []
@@ -96,7 +96,7 @@ def b_band(p_cmp, p, V, post=None, log=print):
     return dict(total=total, **E)
 
 
-def _edge(e, v):
+def _edge(v):
     return np.append(v[0], v)                               # values on the bin edges for fill_between(step='pre')
 
 
@@ -109,8 +109,8 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
     pt = dict(fmt='o', ms=2, lw=0.6, color='black', zorder=10)
     if 'band' in a:
         eB = a['band'] / au
-        ax_d.fill_between(e, _edge(e, m - eB), _edge(e, m + eB), step='pre', color=c, alpha=0.3, lw=0, label='True bucket unc.')
-    ax_d.fill_between(e, _edge(e, m - eM), _edge(e, m + eM), step='pre', color='grey', alpha=0.5, lw=0, label='MC stat.')
+        ax_d.fill_between(e, _edge(m - eB), _edge(m + eB), step='pre', color=c, alpha=0.3, lw=0, label='True bucket unc.')
+    ax_d.fill_between(e, _edge(m - eM), _edge(m + eM), step='pre', color='grey', alpha=0.5, lw=0, label='MC stat.')
     ax_d.stairs(m, e, color=c, lw=1.0, label='MC')
     ax_d.errorbar(a['xc'], a['nG'] / au, np.sqrt(a['nG']) / au, label='Data', **pt)
     ax_d.set_ylim(0, 1.75 * max(m.max(), (a['nG'] / au).max()))
@@ -124,8 +124,8 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
     rM = np.sqrt(a['vG']) / a['mG']
     if 'band' in a:
         rB = a['band'] / a['mG']
-        ax_r.fill_between(e, 1 - _edge(e, rB), 1 + _edge(e, rB), step='pre', facecolor='none', edgecolor=c, hatch='//////', lw=0)
-    ax_r.fill_between(e, 1 - _edge(e, rM), 1 + _edge(e, rM), step='pre', color='grey', alpha=0.4, lw=0)
+        ax_r.fill_between(e, 1 - _edge(rB), 1 + _edge(rB), step='pre', facecolor='none', edgecolor=c, hatch='//////', lw=0)
+    ax_r.fill_between(e, 1 - _edge(rM), 1 + _edge(rM), step='pre', color='grey', alpha=0.4, lw=0)
     ax_r.errorbar(a['xc'], a['nG'] / a['mG'], np.sqrt(a['nG']) / a['mG'], xerr=np.diff(e) / 2, **pt)
     ax_r.axhline(1, color='k', lw=0.6)
     r, er = a['nG'] / a['mG'], np.sqrt(a['nG']) / a['mG']
@@ -140,6 +140,7 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
 def run_series(fig, spec, run):
     """σ and σR − σL per time chunk by segment (`calibration/lib` `plot_helpers.segment_series`, as `calibration/segmentation.ipynb`)."""
     _, _, regs = samples.calib_repo()
+    section_libs.add('calibration')
     from plot_helpers import segment_series
     from registry import assign_segments
     segment_series(fig, spec, assign_segments(samples.calibration(run), regs[run]), regs[run], run)
@@ -148,19 +149,17 @@ def run_series(fig, spec, run):
 def run_figure(run, res, name='results_data_mc_run{run}'):
     """Per run: time series on top, data / MC pairs per segment (2 per row) (`res` = {seg: `compare` result}) → `<name>.png` (default
     `results_data_mc_run<run>.png`)."""
-    samples.calib_repo()
     plt.rcParams.update(RC)
-    nrow = (len(SEGS[run]) + 1) // 2                         # data / MC pairs: 2 per row
+    nrow = (len(run_segments(run)) + 1) // 2                 # data / MC pairs: 2 per row
     fig = plt.figure(figsize=(FULL, 10.2 * (1 + 0.725 * nrow) / 2.45))
     gs = fig.add_gridspec(2, 1, height_ratios=(1, 0.725 * nrow), hspace=0.42)
     run_series(fig, gs[0], run)
     bot = gs[1].subgridspec(nrow, 2, hspace=0.32, wspace=0.32)
-    for j, (seg, title) in enumerate(SEGS[run].items()):
+    for j, (seg, title) in enumerate(run_segments(run).items()):
         cell = bot[j // 2, j % 2].subgridspec(2, 1, height_ratios=(2, 1), hspace=0.06)
         ax_d = fig.add_subplot(cell[0])
         ax_r = fig.add_subplot(cell[1], sharex=ax_d)
         panel(ax_d, ax_r, res[seg], SEG_COLORS[seg], title)
     path = f'{inputs.FIGURES}/{name.format(run=run)}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
+    save_fig(fig, path)
     return path

@@ -1,6 +1,6 @@
 """Raw RWM traces from IFBeam (device `E:NBMI12WV[]`): IFBeam queries, the local trace store, and the Step 1 fit of each trace.
 
-- One trace = one BNB spill: 12000 signed 8-bit ADC samples at 0.16 ns + a 3-value trailer (V/count, offset [V], sample interval [s])
+- One trace = one BNB spill: 12000 signed 8-bit ADC samples at `SAMPLE_NS` + a 3-value trailer (V/count, offset [V], sample interval [s])
 - Store = one npz per DAQ run (`store_path`), key (run, event, ts_ns); event −1 = time-sampled trace (query time ts_ns), else the trace matched
   to an SBND event (record `CLOCK_OFFSET_MS` before the event time); `status` 0 = no IFBeam record
 - `ensure` queries IFBeam only for keys not in the store (`fetch_trace` for SBND events, `fetch_trace_at` for time-sampled keys)
@@ -17,12 +17,13 @@ import urllib3
 import warnings
 from scipy.optimize import curve_fit
 
-from common.fit_primitives import (N_CORE_BUCKETS, linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
-                                     line_terms, add_window_offset)
+from common.fit_primitives import (EDGE_MAX_BUCKETS, N_CORE_BUCKETS, linear, gaussian, asymmetric_gaussian, find_dynamic_buckets, fit_gaussian_windowed,
+                                     fit_asym_gaussian, line_terms, add_window_offset)
+from common.io import atomic
 
+SAMPLE_NS = 0.16            # AD sample interval [ns] (trailer[2]); every trace step assumes it (`fit_trace` raises on another)
 
-# edge buckets: partly filled buckets just outside the 81-window (Bucket Filling study)
-EDGE_MAX_BUCKETS = 2        # per side
+# edge buckets: partly filled buckets just outside the 81-window
 EDGE_MIN_OCCUPANCY = 0.1    # AD only: peak / median core amplitude (AD empty / partial dip)
 
 
@@ -139,7 +140,8 @@ def store_add(store_dir, new):
         keep = np.array([(e, t) not in have for e, t in zip(add['event'], add['ts_ns'])], dtype=bool)
         if keep.any():
             m = _concat([old, _take(add, keep)])
-            np.savez_compressed(store_path(store_dir, run), **_take(m, np.argsort(m['ts_ns'], kind='stable')))
+            with atomic(store_path(store_dir, run)) as tmp:
+                np.savez_compressed(tmp, **_take(m, np.argsort(m['ts_ns'], kind='stable')))
 
 
 def fetch_entries(sel, fetch=fetch_trace, n_threads=8):
@@ -180,6 +182,7 @@ def ensure(store_dir, sel, fetch=fetch_trace, allow_fetch=True):
     idx = {k: i for i, k in enumerate(zip(have['run'], have['event'], have['ts_ns']))}
     todo = np.array([k not in idx for k in keys], dtype=bool)
     if todo.any() and allow_fetch:
+        print(f'{store_dir}: querying IFBeam for {int(todo.sum())} of {len(sel)} keys')
         new = fetch_entries(sel[todo], fetch)
         store_add(store_dir, new)
         have = read_store(store_dir, sel['run'].values)
@@ -221,7 +224,7 @@ def _fit_bucket(t, s, valid, p, half, model):
     return popt, perr
 
 
-def stacked_profile(t, s, positions, period, valid=None, bin_ns=0.16):
+def stacked_profile(t, s, positions, period, valid=None, bin_ns=SAMPLE_NS):
     """Mean waveform vs time to the nearest bucket position, ±period/2 (the waveform analogue of the SBND stacked bunch).
     - `valid`: sample mask (clipped samples left out of the mean)
     """
@@ -245,14 +248,14 @@ EDGE_ARRAY_KEYS = ('edge_index', 'edge_positions', 'edge_pos_err', 'edge_amp', '
 
 def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
     """Partly filled buckets outside the core 81 on one trace → dict of `EDGE_ARRAY_KEYS`, `EDGE_WIDTH` wide, NaN-padded.
-    - Candidate bucket indices k = −1, −2 … / 81, 82 … at the period line `line` = (period, intercept); walk outward, stop at the first candidate
-      with peak < `EDGE_MIN_OCCUPANCY` × `amp_ref`, a failed `_fit_bucket`, pos err / σ > 5 ns or > 0.3 period off the line
+    - Candidate bucket indices k = −1, −2 … / 81, 82 … at the period line `line` = (period, `line0` = value at fit index 0); walk outward, stop at the
+      first candidate with peak < `EDGE_MIN_OCCUPANCY` × `amp_ref`, a failed `_fit_bucket`, pos err / σ > 5 ns or > 0.3 period off the line
     """
-    period, intercept = line
+    period, line0 = line
     found = []
     for side in (np.arange(-1, -EDGE_MAX_BUCKETS - 1, -1), np.arange(n_core, n_core + EDGE_MAX_BUCKETS)):
         for kc in side:
-            pred = intercept + period * kc
+            pred = line0 + period * kc
             p = int(np.argmin(np.abs(t - pred)))
             if p - half < 0 or p + half + 1 > len(s):
                 break
@@ -278,8 +281,11 @@ def _fit_edge_buckets(t, s, valid, half, line, n_core, amp_ref, model):
 def fit_trace(samples, trailer, model='sym'):
     """Per-trace calibration; returns (row dict, per-bucket dict) or raises ValueError with the reason.
     - `model`: per-bucket shape for the positions ('sym' | 'asym'); the stacked buckets are fit with both
+    - RuntimeError if the trailer sample interval is not `SAMPLE_NS` (the later steps assume it)
     """
-    dt_ns = trailer[-1] * 1e9 if len(trailer) and 1e-11 < trailer[-1] < 1e-9 else 0.16
+    dt_ns = trailer[-1] * 1e9 if len(trailer) and 1e-11 < trailer[-1] < 1e-9 else SAMPLE_NS
+    if abs(dt_ns - SAMPLE_NS) > 1e-6:
+        raise RuntimeError(f'trace sample interval {dt_ns} ns != SAMPLE_NS = {SAMPLE_NS} ns -- the extraction assumes SAMPLE_NS')
     t = np.arange(len(samples)) * dt_ns
     y = samples.astype(float)
     s = y - np.median(y[:BASELINE_SAMPLES])
@@ -311,23 +317,29 @@ def fit_trace(samples, trailer, model='sym'):
         raise ValueError('bucket sigma > 5 ns')
 
     k = np.arange(N_CORE_BUCKETS)
-    lp, lc = curve_fit(linear, k, pos, sigma=pos_err, absolute_sigma=True)
+    try:
+        lp, lc = curve_fit(linear, k, pos, sigma=pos_err, absolute_sigma=True)
+    except RuntimeError:
+        raise ValueError('period line fit failed')
     resid = pos - linear(k, *lp)
     period = lp[0]
-    period_chi2ndof = np.sum((resid / pos_err) ** 2) / 79
+    period_chi2ndof = np.sum((resid / pos_err) ** 2) / (N_CORE_BUCKETS - 2)
     if period_chi2ndof > MAX_PERIOD_CHI2NDOF:
         raise ValueError('bucket index slip')
 
     ox, oy, on = stacked_profile(t, s, pos, period, valid)
-    osym, oc, om = fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], WINDOW_SIGMA)
-    oasym, oac = fit_asym_gaussian(ox, oy, oy, om, osym)
+    try:
+        osym, oc, om = fit_gaussian_windowed(ox, oy, oy, [0, oy.max(), 0, 1.5], WINDOW_SIGMA)
+        oasym, oac = fit_asym_gaussian(ox, oy, oy, om, osym)
+    except RuntimeError:
+        raise ValueError('stacked bucket fit failed')
 
     row = dict(
         period=period, period_err=np.sqrt(lc[0, 0]), period_chi2ndof=period_chi2ndof, **line_terms(lp, lc),
         firstpeak=pos[0], firstpeak_err=pos_err[0],
         sigma=abs(osym[3]), sigma_err=np.sqrt(oc[3, 3]),
         sigma_l=abs(oasym[3]), sigma_l_err=np.sqrt(oac[3, 3]), sigma_r=abs(oasym[4]), sigma_r_err=np.sqrt(oac[4, 4]),
-        skew=abs(oasym[4]) - abs(oasym[3]),
+        rl_asym=abs(oasym[4]) - abs(oasym[3]),
         stacked_H=osym[0], stacked_amp=osym[1], stacked_center=osym[2],
         stacked_asym_H=oasym[0], stacked_asym_amp=oasym[1], stacked_asym_center=oasym[2],
         bucket_sigma_mean=np.mean(popts[:, 3] if model == 'sym' else popts[:, 3:5].mean(axis=1)),

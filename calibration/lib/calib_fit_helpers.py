@@ -14,8 +14,8 @@ from scipy.stats import poisson
 import calibration_paths as paths
 from common import entries
 from common.segments import chunk_mask
-from common.fit_primitives import (N_CORE_BUCKETS, linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian, line_terms,
-                                     add_window_offset)
+from common.fit_primitives import (EDGE_MAX_BUCKETS, N_CORE_BUCKETS, linear, gaussian, find_dynamic_buckets, fit_gaussian_windowed, fit_asym_gaussian,
+                                     line_terms, add_window_offset)
 
 # fit config
 SIGMA_FIT_WINDOW = 3          # chunk σ and skewness: core window ±3σ, as the RWM trace fits (`ad_trace.WINDOW_SIGMA`), compared chunk by chunk
@@ -23,7 +23,6 @@ PERIOD_WEIGHTED = True
 POISSON_WEIGHT = True
 
 # edge buckets: partly filled buckets just outside the 81-bucket window
-EDGE_MAX_BUCKETS = 2        # per side
 EDGE_MAX_PVALUE = 1e-4      # SBND: Poisson excess over the background; ≈ 600 edge candidates per run → ≈ 0.06 false
 EDGE_SIG_HALF = 4           # SBND significance window: ±4 bins (1-ns bins) of the period-line position
 EDGE_KEYS = ('edge_index', 'edge_positions', 'edge_pos_err')
@@ -40,18 +39,19 @@ def fit_edge_buckets(hist, centers, positions, line, H, window=8, poisson_weight
                      max_buckets=EDGE_MAX_BUCKETS, max_pvalue=EDGE_MAX_PVALUE, sig_half=EDGE_SIG_HALF,
                      max_chi2ndof=20, max_pos_err=5, max_sigma=5, max_shift=0.3):
     """Partly filled buckets just outside the core window → dict of `EDGE_KEYS` lists, in bucket-index order (empty if none).
-    - Candidate bucket indices k = −1, −2 … / n, n + 1 … (fit-index frame, n = len(`positions`)) at the period line `line` = (period, intercept)
+    - Candidate bucket indices k = −1, −2 … / n, n + 1 … (fit-index frame, n = len(`positions`)) at the period line `line` = (period, `line0` = value at
+      fit index 0)
     - Walk outward, stop at the first candidate that fails: counts within ±`sig_half` bins (2·`sig_half` + 1 bins) a Poisson excess over (2·`sig_half` + 1)·`H`
       (p < `max_pvalue`), fixed-`H` fit (start x0 = line prediction, so a sub-peak can't capture it) passes the core
       guards + within ±`max_shift` period of the line
     - Significance, not a fixed occupancy / count cut: scales with chunk size (thin buckets in small chunks)
     - Core fit untouched; a failing edge never skips the chunk
     """
-    period, intercept = line
+    period, line0 = line
     found = []
     for side in (np.arange(-1, -max_buckets - 1, -1), np.arange(len(positions), len(positions) + max_buckets)):
         for k in side:
-            pred = intercept + period * k
+            pred = line0 + period * k
             p = int(np.argmin(np.abs(centers - pred)))
             if p - window < 0 or p + window + 1 > len(hist):
                 break
@@ -249,7 +249,7 @@ def _stacked_residual_histogram(data, positions, nbins=39, min_gap_frac=0.5, spi
     if gaps[worst] < min_gap_frac * period_est:
         raise ValueError(f'stacked bunch: gap between buckets {worst}/{worst+1} is '
                           f'{gaps[worst]:.3g}ns (< {min_gap_frac}x the typical '
-                          f'{period_est:.3g}ns spacing) -- degenerate/wobbled bucket '
+                          f'{period_est:.3g}ns spacing) -- degenerate or shifted bucket '
                           f'fit would corrupt the nearest-neighbor assignment boundary')
 
     data_arr = np.asarray(data)
@@ -296,8 +296,8 @@ def _stacked_background_H(data, xp, window_sigma=3, nbins=39, target_bin_width=1
                           sigma=np.sqrt(np.clip(y_bg, 1, None)), absolute_sigma=True)
     H_pooled = linear(0, *lpopt)
 
-    # pooled -> per bucket: the filled buckets, not len(xp)
-    return H_pooled * (target_bin_width / obin_width) / N_CORE_BUCKETS
+    # pooled -> per bucket: entries kept span first … last bucket position = (len(xp) − 1) periods
+    return H_pooled * (target_bin_width / obin_width) / ((xp[-1] - xp[0]) / np.median(np.diff(xp)))
 
 
 def fit_bunch_sigma(data, positions, window_sigma=3, nbins=39, spill_period=None):
@@ -448,7 +448,7 @@ CALIB_INT_COLS = ('fit_entries', 'n_buckets', 'window_offset')
 
 # --- Calibration CSV columns (explicit whitelist: fixed schema) ---
 # - one list for Run 1 + Run 2
-CALIB_COLS = ['run', 'start', 'end', 'entries', 'fit_entries', 'period', 'period_err',
+CSV_COLS = ['run', 'start', 'end', 'entries', 'fit_entries', 'period', 'period_err',
                    'intercept', 'intercept_err', 'sigma', 'sigma_err', 'period_chi2ndof',
                    'sigma_chi2ndof', *SKEW_KEYS, 'peak_positions', 'peak_pos_err',
                    'n_buckets', 'window_offset', *EDGE_KEYS]

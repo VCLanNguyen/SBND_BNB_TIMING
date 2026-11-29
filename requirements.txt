@@ -1,4 +1,4 @@
-# Python 3.10; versions used for the tech note results
+# Python 3.10; versions used for the tech note results (every dependency, pinned: requirements-lock.txt)
 numpy==2.2.6
 pandas==2.3.3
 scipy==1.15.3
@@ -9,4 +9,5 @@ urllib3==2.7.0
 jinja2==3.1.6
 jupyter==1.1.1
 nbconvert==7.17.1
+nbformat==5.11.1
 ipykernel==7.3.0

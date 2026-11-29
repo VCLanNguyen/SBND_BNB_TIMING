@@ -13,8 +13,9 @@ from common.segments import SEG_NAMES, median_3sigma
 
 COND_TEXT = {'Width Changing': 'Width change', 'Step Changing': 'Offset step', 'Width + Step Changing': 'Width change + offset step'}   # CSV bunch_condition → TN wording
 CONST_TEXT = {'LowStats': 'Too few entries', 'FitFailed': 'Fit failed'}   # CSV constants → TN wording
-REG = {1: event_timestamps_run1.SEGMENTS, 2: event_timestamps_run2.SEGMENTS}
-SEG_NAME = {run: {str(r[0]): SEG_NAMES[r[1]] for r in REG[run] if r[0] is not None} for run in (1, 2)}   # segment number → tech note name
+EV = {1: event_timestamps_run1, 2: event_timestamps_run2}
+REG = {run: ev.SEGMENTS for run, ev in EV.items()}
+SEG_NAME = {run: {str(n): SEG_NAMES[k] for n, k in ev.SEGMENT_KEY.items()} for run, ev in EV.items()}   # segment number (as text) → tech note name
 
 
 def fmt(dt):

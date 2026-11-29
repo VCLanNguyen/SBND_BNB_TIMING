@@ -9,7 +9,7 @@
 - Sources: SBND ntuple (bunch position / width per chunk, z = step / error), AD RWM traces, Booster ELOG, SBND ECL beam checklist, DAQ run log
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import registry as _reg
 
@@ -129,6 +129,8 @@ SEGMENTS = (
      'Narrow bunch study at the start of run 19913 (SBND only); 1 chunk, no constants (fit failed)'),
 )
 SEGMENT_NUMBER = {r[1]: r[0] for r in SEGMENTS if r[0] is not None}
+SEGMENT_KEY = _reg.segment_key(SEGMENTS)                        # CSV segment number → key
+COVERED_RUNS = (19857, 20219)                                     # runs the windows were set on (`registry.check_covered`)
 STACK_SEGMENTS = tuple(sorted(SEGMENT_NUMBER, key=SEGMENT_NUMBER.get))
 UNSTABLE_SEGMENTS = tuple(r[1] for r in SEGMENTS if r[3] == 'Unstable')   # none in Run 2
 
@@ -221,7 +223,6 @@ DOWNTIME_WINDOWS = (
     (t09b_downtime_may11_start, t09b_downtime_may11_end),
     (t10_comed_outage_min, t10_comed_outage_max),
 )
-DOWNTIME_MIN_DURATION = timedelta(hours=24)   # shaded only if longer
 
 
 def is_transition(start, end):
@@ -234,6 +235,17 @@ def transition_mask(df):
     return _reg.mask(df, is_transition)
 
 
+RUN2A_LABEL = 'Production Run 2A (not processed)'
+
+
+def plot_run2a(ax, text=False):
+    """Red band over Production Run 2A (`RUN2A`); `text`: its label in the band."""
+    ax.axvspan(*RUN2A, color='tab:red', alpha=0.1, lw=0)
+    if text:
+        ax.text(RUN2A[0] + (RUN2A[1] - RUN2A[0]) / 2, 0.5, RUN2A_LABEL.replace(' (', '\n('), transform=ax.get_xaxis_transform(),
+                ha='center', va='center', color='tab:red', fontsize=7)
+
+
 def plot_narrow_bunch(ax):
     """Purple band over each `NARROW_BUNCH` period."""
     for a, b in NARROW_BUNCH:
@@ -241,7 +253,5 @@ def plot_narrow_bunch(ax):
 
 
 def plot_extended_downtime(ax):
-    """Grey band over each `DOWNTIME_WINDOWS` entry longer than `DOWNTIME_MIN_DURATION`."""
-    for a, b in DOWNTIME_WINDOWS:
-        if b - a > DOWNTIME_MIN_DURATION:
-            ax.axvspan(a, b, color='grey', alpha=0.3, lw=0)
+    """Grey band over each `DOWNTIME_WINDOWS` entry longer than `registry.DOWNTIME_MIN_DURATION`."""
+    _reg.plot_downtimes(ax, DOWNTIME_WINDOWS)

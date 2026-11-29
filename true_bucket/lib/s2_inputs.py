@@ -2,17 +2,17 @@
 `common/bias_correction.py`): preselection, then the data bias correction of `data_mc/bias_correction.ipynb` (run before `errors.ipynb`; the correction
 needs no true bucket).
 
-- SBND, per segment: the preselected entries of the 81 core buckets (`samples.data_core`, `samples.preselection`) in the time chunks with AD traces
-  (`extraction_inputs.select_chunks`), after Step C2, bias-corrected (`common.bias_correction.corrector`: slices with both propagation times, shift subtracted,
-  Steps C1 and C2 again); histogram on the extraction grid, moments within ±`samples.CORE_N` σ of the Step C1 fit
-- MC: D_ν = true ν time at the front face − true proton time (`mc_time_offset_ns`) of the preselected truth-matched slices with both propagation times
-  (`samples.mc_preselected`; the same slices as the corrected data), median removed; truth only, so the MC bias correction does not enter
+- SBND, per segment: the preselected entries of the 81 core buckets (`common.bias_correction.data_rows`) in the time chunks with AD traces
+  (`extraction_inputs.select_chunks`), after Steps C1 + C2, bias-corrected (`common.bias_correction.corrector`: slices with both propagation times, shift
+  subtracted, Steps C1 and C2 again); histogram on the extraction grid, detector width = variance within ±`samples.CORE_N` σ of the Step C1 fit
+- MC: the proton → ν time at the TPC front face = true ν time − true proton time (`mc_time_offset_ns`) of the preselected truth-matched slices with both
+  propagation times (`samples.mc_preselected`; the same slices as the corrected data), median removed; truth only, so the MC bias correction does not enter
 """
 import numpy as np
 
 from common import samples
-from common.bias_correction import corrector, read, values
-from common.samples import c1_fit, c2_fold, data_core, mc_preselected, preselection, CORE_N
+from common.bias_correction import corrector, data_rows, read, values
+from common.samples import c1_c2, c1_fit, c2_fold, mc_preselected, CORE_N
 from extraction import s2_moments
 
 
@@ -29,11 +29,10 @@ def s2_inputs(data, chunks, ntuple, calib_csv, mc_tree, out, entries):
             if k[0] != run:
                 continue
             g = data[k]['grid']
-            sel = (data_core(d, samples.segment_number(*k)) & preselection(d)
-                   & d['calib_chunk'].isin(ch['sel'].index).values)
-            ds = d[sel]
+            ds = data_rows(d, *k)
+            ds = ds[ds['calib_chunk'].isin(ch['sel'].index).values]
             t = ds['calib_time_ns'].values
-            t = corrector(ds, cells, f'{k[0]}|{k[1]}', g.P)(c2_fold(t - c1_fit(t, g.P)['mu'], g.P))
+            t = corrector(ds, cells, f'{k[0]}|{k[1]}', g.P)(c1_c2(t, g.P))
             c1 = c1_fit(t, g.P)
             n = np.histogram(c2_fold(t - c1['mu'], g.P), g.edges)[0].astype(float)
             W = CORE_N * c1['s']
