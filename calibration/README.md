@@ -66,7 +66,7 @@ Tech note section "Calibration Results". Shows the calibration outputs of every 
 
 ## `apply_calibration`
 
-Tech note section "How to Reproduce the Calibration", part 6 "Apply the Calibration". Shows how to apply the calibration CSV to an uncalibrated ntuple.
+Tech note section "RWM Calibration". Shows how to apply the calibration CSV to an uncalibrated ntuple.
 
 - **Time:** 21 s, 2.3 GB RAM
 - **Inputs:** the calibration CSVs `CALIB_CSV` from `calibration`, and the data ntuples `DATA_NTUPLE`
