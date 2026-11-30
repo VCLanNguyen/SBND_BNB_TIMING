@@ -1,7 +1,7 @@
 """Plotting helpers of the figure notebooks (`calibration/overview.ipynb`, `calibration/segmentation.ipynb`).
 
 - Figure style (rcParams, width, date axis): `common/style.py`, set by each notebook
-- `segment_series`: σ and σR − σL per time chunk by segment with the median ± 3σ bands (segmentation and Data/MC figures)
+- `segment_series`: σ and σR − σL per time chunk by segment with the median ± 3 × spread bands (segmentation and Data/MC figures)
 - Per-chunk series: one flat line + error band per chunk; grey = transition chunk of the run registry (`ev=`)
 - Segment colours (`SEG_COLORS_ALL`)
 """
@@ -68,7 +68,7 @@ def draw_asym_fit(ax, f, label):
 
 
 def segment_series(fig, spec, d, ev, run):
-    """σ (top) and σR − σL (bottom) per time chunk of one run in the subplot spec `spec`: stable segments in their colours with the median ± 3σ band
+    """σ (top) and σR − σL (bottom) per time chunk of one run in the subplot spec `spec`: stable segments in their colours with the median ± 3 × spread band
     (`median_3sigma`), unstable segments and chunks without a segment in black, beam downtimes, Production Run 2A (Run 2), legend below
     → (ax_s, ax_a). `d` = `registry.assign_segments(stacking.load_calibration(csv), ev)`."""
     labels = seg_labels(ev)
@@ -114,7 +114,7 @@ def segment_series(fig, spec, d, ev, run):
         hs.append(Line2D([], [], color=UNSTABLE_COLOR, lw=1.5))
         ls.append('\n'.join([labels[s] for s in unstable] + (['Not segmented'] if d['unsegmented'].any() else [])) + '\n(not stacked)')
     ax_a.legend(hs, ls, handler_map={tuple: HandlerTuple(ndivide=1)}, loc='upper center', bbox_to_anchor=(0.5, -0.28), ncol=len(hs),
-                title='Segment Median ± 3σ', handlelength=1.2, handletextpad=0.4, columnspacing=1.0, frameon=True, fancybox=False,
+                title='Segment Median ± 3 × Spread', handlelength=1.2, handletextpad=0.4, columnspacing=1.0, frameon=True, fancybox=False,
                 edgecolor='0.6', framealpha=1)
     fig.align_ylabels([ax_s, ax_a])
     return ax_s, ax_a

@@ -13,6 +13,7 @@ import os
 
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 
 import inputs
 from bias_correction_fit import WIN_N, bias_edges, bin_index, spec_of, x0_all, x0_bias, x0_cells
@@ -116,7 +117,7 @@ def data_mc_fig(CD, CM, st):
         a.set_xlabel(LAB[v], labelpad=1)
         a.grid(alpha=0.3)
     for i in range(nr):
-        axes[i, 0].set_ylabel('$x_0$ [ns]')
+        axes[i, 0].set_ylabel('$x_0$ bias [ns]')
     if st == 'after':
         L = max(np.abs(np.r_[q['x0'][q['m']] + q['err'][q['m']], q['x0'][q['m']] - q['err'][q['m']]]).max() for C in (CD, CM) for q in C[st].values())
         for a in axes.flat[:len(vs)]:
@@ -163,14 +164,15 @@ def before_after_fig(HM, HD):
         for n, c, lab in ((nb, 'k', 'Before'), (na, C_AFTER, 'After')):
             a_d.stairs(n / (n.sum() * w), EB, color=c, lw=1.0, label=lab)
         a_d.set_ylim(0, 1.45 * max((nb / (nb.sum() * w)).max(), (na / (na.sum() * w)).max()))
+        a_d.yaxis.set_major_locator(MaxNLocator(nbins=5, prune='lower'))
         a_d.set_title(title, color=tc, fontweight='bold', pad=3)
         a_d.set_ylabel('Density [a.u.]')
         a_d.tick_params(labelbottom=False)
         a_d.legend(loc='upper left', fontsize=6, handlelength=1.2, borderpad=0.3, labelspacing=0.2)
         a_r.stairs(q, EB, color=C_AFTER, lw=1.0)
         a_r.axhline(1, color='k', lw=0.6)
-        a_r.set_ylim(1 - lim, 1 + lim)
-        a_r.set(xlabel='Slice time $t - x_0$ [ns]', ylabel='After / before')
+        a_r.set_ylim(max(0, 1 - 1.05 * lim), 1 + 1.05 * lim)
+        a_r.set(xlabel='Slice time $t - x_{0,k}$ [ns]', ylabel='After / before')
         for a_ in (a_d, a_r):
             a_.set_xlim(EB[0], EB[-1])
             a_.grid(alpha=0.3)

@@ -6,7 +6,7 @@ Run the notebooks in the order below.
 
 ## `fetch_traces`
 
-Tech note section "How to Reproduce", part 1 "Input Files". Fetches the raw RWM traces from IFBeam. Optional: needs the Fermilab network, and the shipped trace stores replace it.
+Tech note section "Extraction Inputs". Fetches the raw RWM traces from IFBeam. Optional: needs the Fermilab network, and the shipped trace stores replace it.
 
 - **Inputs:** the trace lists `inputs/traces_run{1,2}.csv`, set in `config.py` as `TRACE_LIST`. They give the traces of the extraction and their fit order. The order sets the bootstrap.
 - **Outputs:** the Run 1 and Run 2 raw RWM trace stores. Later notebooks read them through `AD_STORE` in `config.py`. To skip this notebook, untar the shipped copies and point `AD_STORE` to them:

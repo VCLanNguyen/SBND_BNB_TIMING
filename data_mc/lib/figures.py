@@ -21,6 +21,8 @@ GSPILL = (1000, 1100)                                       # M2 Before: zoom on
 C2_ZOOM = 30.0                                              # C2: before fold shown in ± this [ns], overflow bins beyond
 
 
+C_FIT = 'tab:blue'                                       # C1 fit: not red (red = MC / σ_R side elsewhere in the tech note)
+
 def hist(a, x, lab, rng, w, c):
     bins = np.arange(rng[0], rng[1] + w / 2, w)
     h = np.histogram(x, bins)[0] / (len(x) * w)
@@ -112,9 +114,9 @@ def fig_u1(p):
 
 def _fit_draw(a, f, x0):
     t = np.linspace(x0 - CORE_N * f['s'], x0 + CORE_N * f['s'], 400)      # curve only inside the fit window
-    a.plot(t, (f['a'] * np.exp(-0.5 * ((t - x0) / f['s']) ** 2) + f['b']) / (f['N'] * f['w']), color='tab:red', lw=0.8,
+    a.plot(t, (f['a'] * np.exp(-0.5 * ((t - x0) / f['s']) ** 2) + f['b']) / (f['N'] * f['w']), color=C_FIT, lw=0.8,
            label=f"Fit, $\\sigma$ {f['s']:.2f} ns")
-    a.axvspan(x0 - CORE_N * f['s'], x0 + CORE_N * f['s'], color='tab:red', alpha=0.08)
+    a.axvspan(x0 - CORE_N * f['s'], x0 + CORE_N * f['s'], color=C_FIT, alpha=0.08)
 
 
 def _c1(name, x, f, P, lab, c, xl_before, xl_after):
@@ -123,13 +125,13 @@ def _c1(name, x, f, P, lab, c, xl_before, xl_after):
     def before(a):
         mx = hist(a, c2_fold(x - x0, P) + x0, f'{lab} before', (x0 - 5, x0 + 5), 0.25, G)
         _fit_draw(a, f, x0)
-        a.axvline(x0, color='tab:red', ls='--', lw=0.8, label=f'Fit mean {x0:+.3f} ns' if abs(x0) < 10 else f'Fit mean {x0:.2f} ns')
+        a.axvline(x0, color=C_FIT, ls='--', lw=0.8, label=f'Fit mean {x0:+.3f} ns' if abs(x0) < 10 else f'Fit mean {x0:.2f} ns')
         return mx
 
     def after(a):
         mx = hist(a, c2_fold(x - x0, P), f'{lab} after', (-5, 5), 0.25, c)
         _fit_draw(a, f, 0.0)
-        a.axvline(0, color='tab:red', ls='--', lw=0.8, label='Fit mean 0')
+        a.axvline(0, color=C_FIT, ls='--', lw=0.8, label='Fit mean 0')
         return mx
     return step(name, [(f'{lab} before', before, xl_before), (f'{lab} after', after, xl_after)])
 

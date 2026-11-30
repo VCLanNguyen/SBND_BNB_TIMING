@@ -6,6 +6,7 @@
 """
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 
 import inputs
 from common import samples
@@ -114,6 +115,7 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
     ax_d.stairs(m, e, color=c, lw=1.0, label='MC')
     ax_d.errorbar(a['xc'], a['nG'] / au, np.sqrt(a['nG']) / au, label='Data', **pt)
     ax_d.set_ylim(0, 1.75 * max(m.max(), (a['nG'] / au).max()))
+    ax_d.yaxis.set_major_locator(MaxNLocator(nbins=5, prune='lower'))   # no 0 tick: it would sit on the ratio panel's top tick
     ax_d.set_title(title, color=c, fontweight='bold', pad=3)
     ax_d.plot([], [], ' ', label=rf"$\chi^2$/ndf {a['chi2'][0]:.0f}/{a['chi2'][1]}")
     ax_d.set_ylabel('Density [a.u.]')
@@ -130,7 +132,7 @@ def panel(ax_d, ax_r, a, c, title, xlim=XLIM, xlabel='$t - x_{0,k}$ [ns]'):
     ax_r.axhline(1, color='k', lw=0.6)
     r, er = a['nG'] / a['mG'], np.sqrt(a['nG']) / a['mG']
     lim = max(0.25, np.ceil(np.max(np.abs(r - 1) + er) * 20 - 1e-9) / 20)     # every point with its error inside, steps of 0.05
-    ax_r.set_ylim(1 - lim, 1 + lim)
+    ax_r.set_ylim(max(0, 1 - 1.05 * lim), 1 + 1.05 * lim)                      # 5 % margin: no point on the edge; a ratio is never negative
     ax_r.set(xlabel=xlabel, ylabel='Data / MC')
     for a_ in (ax_d, ax_r):
         a_.set_xlim(*xlim)

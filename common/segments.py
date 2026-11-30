@@ -57,6 +57,6 @@ def seg_labels(ev):
 
 
 def median_3sigma(x):
-    """Median and 3σ of the values `x` (time chunks of a segment), σ = (q84 − q16) / 2, NaN left out → (median, 3σ)."""
+    """Median and 3 × spread of the values `x` (time chunks of a segment), spread = (q84 − q16) / 2 (not the bunch width σ), NaN left out → (median, 3 × spread)."""
     q16, med, q84 = np.nanquantile(np.asarray(x, float), [0.16, 0.5, 0.84])
     return float(med), float(3 * (q84 - q16) / 2)

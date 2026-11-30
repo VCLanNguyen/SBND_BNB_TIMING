@@ -6,7 +6,7 @@ import event_timestamps_run1 as ev1
 import event_timestamps_run2 as ev2
 
 VALUES = {'sigma': r'$\sigma$ [ns]', 'rl_asym': r'$\sigma_R - \sigma_L$ [ns]', 'period': 'Period [ns]',
-          'intercept': 'Period-Fit Intercept [ns]'}
+          'intercept': r'Intercept $x_\mathrm{int}$ [ns]'}
 YLIMS = {'sigma': (1.2, 2.8), 'rl_asym': (-0.4, 1.0), 'period': (18.925, 18.945), 'intercept': (510, 545)}
 FMT = {'sigma': '%.2f', 'rl_asym': '%.2f', 'period': '%.3f', 'intercept': None}
 
@@ -26,7 +26,7 @@ def condition_markers(ax, shutdown):
 def conditions_handles():
     """Legend handles + labels of the beam-condition markers (`condition_markers`)."""
     return ([Patch(color='grey', alpha=0.3), Patch(color='tab:purple', alpha=0.3), Patch(color='tab:red', alpha=0.1)],
-            ['Beam Downtime >24h', 'Bunch Rotation ON / Narrow Bunch', ev2.RUN2A_LABEL])
+            ['Extended Beam Gap', 'Bunch Rotation ON / Narrow Bunch', ev2.RUN2A_LABEL])
 
 
 def run_spans(d1, d2):
