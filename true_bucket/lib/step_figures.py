@@ -429,9 +429,9 @@ def fig_step6(I, keys, out, name):
         pk_ = fw['ff'].max()
         ax = axes.flat[j]
         for m, ((lab, c_), y) in enumerate(zip(GRP, comp)):
-            ax.plot(xm, y / pk_, color=c_, lw=1.0, label=f'{lab}: $w_m$ = {wt[m]:.2f}')
+            ax.plot(xm, y / pk_, color=c_, lw=1.0, ls='--', label=f'{lab}: $w_m$ = {wt[m]:.2f}')
         if f['s2']:
-            ax.plot(xm, f['mix_ad']['ff'] / pk_, color='0.6', lw=1.2, label='Sum before 1 M$\\Omega$ width')
+            ax.plot(xm, f['mix_ad']['ff'] / pk_, color='0.6', lw=1.2, label='$b$ before $s^2$')
         ax.plot(fw['tt'], fw['ff'] / pk_, color=SEG_COLORS[k[1]], lw=1.6, label=f"$b$: RMS {fw['rms']:.3f} ns")
         print(f"Step 6 {seg_title(*k)}: w = {np.round(wt, 2)}, group RMS = {[round(float(bunch_rms(fg['p'])), 3) for fg in f['fg']]}, "
               f"b RMS {fw['rms']:.3f}, s2 {f['s2']}")

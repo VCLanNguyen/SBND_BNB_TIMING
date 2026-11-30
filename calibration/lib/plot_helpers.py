@@ -112,7 +112,7 @@ def segment_series(fig, spec, d, ev, run):
     ls = [f"{labels[seg]}\n$\\sigma$ = {ms}\n$\\sigma_R - \\sigma_L$ = {ma}" for seg, ms, ma in zip(order, meds[ax_s], meds[ax_a])]
     if len(u):
         hs.append(Line2D([], [], color=UNSTABLE_COLOR, lw=1.5))
-        ls.append('\n'.join([labels[s] for s in unstable] + (['Not segmented'] if d['unsegmented'].any() else [])) + '\n(not stacked)')
+        ls.append('\n'.join([labels[s] for s in unstable] + (['Not segmented'] if d['unsegmented'].any() else [])))
     ax_a.legend(hs, ls, handler_map={tuple: HandlerTuple(ndivide=1)}, loc='upper center', bbox_to_anchor=(0.5, -0.28), ncol=len(hs),
                 title='Segment Median ± 3 × Spread', handlelength=1.2, handletextpad=0.4, columnspacing=1.0, frameon=True, fancybox=False,
                 edgecolor='0.6', framealpha=1)

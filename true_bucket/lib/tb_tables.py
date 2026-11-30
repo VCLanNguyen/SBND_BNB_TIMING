@@ -11,6 +11,7 @@ from extraction import TB_FLOOR, TB_HW_VAR, TB_SCOPE_VAR, TB_WIN_SYST
 
 TABLE_ROWS = [(r, s, '\\\\'.join(SEG_NAMES[s].split(' ', 1)) if ' ' in SEG_NAMES[s] else '\\\\' + SEG_NAMES[s]) for r, s in SEGMENTS]   # (run, seg, two-line column label)
 RUNS = sorted({r for r, _ in SEGMENTS})
+UNSTABLE_ROWS = {(1, 'before_b'): '1.1'}   # unstable segments (common/segments.py) → '--' row of Tab. ad_results: AD config of their traces (common/ad_configs.py), no true bucket
 # (group heading, [(row label, CSV error column suffix)]); labels = what each variant changes (`tb_systematics` and its constants, errors nb ECHO_VARIANTS)
 ROWS = [
     ('Statistics', [('Resampling (time chunks or traces)', 'stat')]),
@@ -47,8 +48,10 @@ def results_table(d):
          '        \\midrule']
     for run in RUNS:
         L.append(f'        \\multicolumn{{7}}{{l}}{{\\textbf{{Run {run}}}}} \\\\')
-        for r, s in SEGMENTS:
-            if r == run:
+        for r, s in sorted(SEGMENTS + list(UNSTABLE_ROWS), key=lambda k: (k[0], list(SEG_NAMES).index(k[1]))):
+            if r == run and (r, s) in UNSTABLE_ROWS:
+                L.append(f"        {SEG_NAMES[s]} (Unstable) & {UNSTABLE_ROWS[(r, s)]} & " + ' & '.join(['--'] * 5) + ' \\\\')
+            elif r == run:
                 row = d.loc[(r, s)]
                 L.append(f"        {SEG_NAMES[s]} & {row['ad_config']} & " + ' & '.join(pm(row, p) for p in ('sl', 'sr', 'bl', 'br', 'rms')) + ' \\\\')
         L.append('        \\midrule' if run != RUNS[-1] else '        \\bottomrule')
