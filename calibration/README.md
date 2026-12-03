@@ -64,19 +64,6 @@ Tech note section "Calibration Results". Shows the calibration outputs of every 
 - **Outputs** in `OUT_DIR/calibration/`:
   - `figures/calib_results_overview.png`: Fig. calib_results_overview
 
-## `apply_calibration`
-
-Tech note section "RWM Calibration". Shows how to apply the calibration CSV to an uncalibrated ntuple.
-
-- **Time:** 21 s, 2.3 GB RAM
-- **Inputs:** the calibration CSVs `CALIB_CSV` from `calibration`, and the data ntuples `DATA_NTUPLE`
-- **Outputs:** none. Applying the CSV gives every entry:
-  - `calib_time_ns`: entry time − bucket position
-  - `calib_chunk`: CSV row of its time chunk
-  - `calib_status`: `in_spill`, `before_spill`, `after_spill`, `skipped_chunk`, `bad_time` or `no_chunk`
-
-The other sections apply the CSV with `apply_to_tree` in `lib/stacking.py`, which gives the same output.
-
 ## Library
 
 | File in `lib/` | Does |

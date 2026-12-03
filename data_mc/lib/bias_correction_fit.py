@@ -7,7 +7,7 @@ time on the reconstructed position, light and charge variables.
   its generator bucket)
 - x0 of a set of slices: `x0_cells` (mean within ± `win`, iterated); x0 bias per equal-count bin of a variable: `x0_bias`
 - Correction: `fit` = the blocks of `STRUCTURE` fitted together + one offset per segment × flash TPC (data) or per flash TPC (MC); `shift`
-  evaluates the fitted correction on any slices; `write` / `common.bias_correction.read` = CSVs + input stamp in `common.bias_correction.folder()`
+  evaluates the fitted correction on any slices; `write` / `common.bias_correction.read` = one CSV per sample (`common.bias_correction.path`) + input stamp in `common.bias_correction.folder()`
 - Comparison with the correction (tech note Sec. "Comparison with Data/MC Bias Correction"): `corrected` = Step C2 output of one segment with the
   shift subtracted, then Steps C1 and C2 again
 """
@@ -18,7 +18,7 @@ import pandas as pd
 import scipy.linalg as sla
 import scipy.sparse as sps
 
-from common.bias_correction import LOG, corrector, data_rows, folder, input_stamp, stamp_path, values
+from common.bias_correction import LOG, corrector, data_rows, folder, input_stamp, path, stamp_path, to_table, values
 from common.entries import T_reco
 from common.io import atomic, clear_stamp, write_stamp
 from common.samples import CORE_N, MC_P, c1_c2, c1_fit, c2_fold, mc_peak, segment_period
@@ -286,16 +286,13 @@ def spec_of(tb):
 
 
 def write(s, name):
-    """Cells and offsets of a fitted sample → `folder()/<name>_blocks.csv`, `<name>_offsets.csv`, then the input stamp (`stamp_path`) → paths."""
-    d = folder()
-    os.makedirs(d, exist_ok=True)
+    """Cells and offsets of a fitted sample → one CSV `path(name)` (`to_table`), then the input stamp (`stamp_path`) → [path]."""
+    os.makedirs(folder(), exist_ok=True)
     clear_stamp(stamp_path(name))
-    p = (f'{d}/{name}_blocks.csv', f'{d}/{name}_offsets.csv')
-    for path, df in zip(p, (s['tab'], s['off'])):
-        with atomic(path) as tmp:
-            df.to_csv(tmp, index=False)
+    with atomic(path(name)) as tmp:
+        to_table(s['tab'], s['off']).to_csv(tmp, index=False)
     write_stamp(stamp_path(name), input_stamp())
-    return p
+    return [path(name)]
 
 
 def mc_rows(m, u, p):

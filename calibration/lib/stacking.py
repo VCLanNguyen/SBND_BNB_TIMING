@@ -2,7 +2,7 @@
 
 - `load_calibration`: the one reader of the calibration CSV (`sbnd_fine_calibration.csv`): parsed times / lists, floats exact, skewness `rl_asym`;
   index = CSV row number (= `calib_chunk`)
-- `apply_to_tree`: every entry of the ntuple → its CSV row and nearest saved bucket (core + edge), calibrated time to that bucket (as `apply_calibration.ipynb`)
+- `apply_to_tree`: every entry of the ntuple → its CSV row and nearest saved bucket (core + edge), calibrated time to that bucket (as `example_notebook/data_apply_calibration_and_correction.ipynb`)
 - `segment_stack_fit`: calibrated times of many chunks stacked → symmetric + asymmetric Gaussian (unweighted)
 """
 
@@ -17,7 +17,7 @@ from common.samples import CORE_N
 from common.segments import chunk_mask
 from common.fit_primitives import asymmetric_gaussian, fit_asym_gaussian, fit_gaussian_windowed
 
-STATUSES = ('in_spill', 'before_spill', 'after_spill', 'skipped_chunk', 'bad_time', 'no_chunk')   # `calib_status` (`apply_calibration.ipynb` step 7)
+STATUSES = ('in_spill', 'before_spill', 'after_spill', 'skipped_chunk', 'bad_time', 'no_chunk')   # `calib_status` (`example_notebook/data_apply_calibration_and_correction.ipynb` 7. Summary)
 
 
 def load_calibration(path, include_bad=False):

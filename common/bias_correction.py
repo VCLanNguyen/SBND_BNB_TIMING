@@ -2,10 +2,13 @@
 and the Data/MC comparison (`data_mc/`). The fit of the correction is `data_mc/lib/bias_correction_fit.py`.
 
 - Variables: `values` (ntuple columns `RAW` → the correction variables, log₁₀ where `LOG`)
-- `folder`: `samples.OUT/bias_correction`; `read`: the correction CSVs, checked against their stamp `stamp_path` (`input_stamp`: the inputs they were fitted on);
+- `folder`: `samples.OUT/bias_correction`; `path`: the correction CSV of a sample (`to_table`: blocks + offsets in one table); `read`: that CSV, checked
+  against its stamp `stamp_path` (`input_stamp`: the inputs it was fitted on); `read_file`: any copy of it, no check;
   `shift`: the correction per slice; `corrector`: Step C2 times → corrected times; `tune_stamp`: the inputs of the s² tune (`true_bucket/errors.ipynb` stamp)
 - `data_rows`: the data slices of one segment (preselected, 81 core buckets)
 """
+import hashlib
+import io
 import os
 
 import numpy as np
@@ -33,9 +36,38 @@ PLOT_VARS = tuple(RAW_PLOT)                 # not in the correction: data vs MC 
 
 LOG = {'pp', 'pe', 'q', 'pe_q'}             # used as log₁₀
 
+BLOCK_COLS = ['u', 'v', 'u_log', 'v_log', 'grp', 'x_lo', 'x_hi', 'uc', 'vc', 'n', 'block', 'x0']   # correction CSV, `kind` = 'block' rows
+OFFSET_COLS = ['seg', 'grp', 'offset', 'err']                                                      # correction CSV, `kind` = 'offset' rows
+
+
 def folder():
     """Output folder of the correction CSVs (`samples.OUT/bias_correction`)."""
     return f'{samples.OUT}/bias_correction'
+
+
+def path(name):
+    """Correction CSV of the sample `name` ('data', 'mc'): `folder()/<name>_bias_correction.csv`."""
+    return f'{folder()}/{name}_bias_correction.csv'
+
+
+def to_table(tab, off):
+    """Cells `tab` (`BLOCK_COLS`) and offsets `off` (`OFFSET_COLS`) → one table, `kind` = 'block' / 'offset', columns of the other kind empty."""
+    assert list(tab.columns) == BLOCK_COLS and list(off.columns) == OFFSET_COLS, 'bias correction columns != BLOCK_COLS / OFFSET_COLS'
+    parts = [pd.read_csv(io.StringIO(df.to_csv(index=False)), dtype=str, keep_default_na=False).assign(kind=k)
+             for df, k in ((tab, 'block'), (off, 'offset'))]
+    t = pd.concat(parts, ignore_index=True).fillna('')
+    return t[['kind'] + list(dict.fromkeys(BLOCK_COLS + OFFSET_COLS))]
+
+
+def _parts(p):
+    # CSV text of the cells and of the offsets of the correction CSV `p`, as `to_csv` wrote them
+    t = pd.read_csv(p, dtype=str, keep_default_na=False)
+    return [t.loc[t['kind'] == k, cols].to_csv(index=False) for k, cols in (('block', BLOCK_COLS), ('offset', OFFSET_COLS))]
+
+
+def read_file(p):
+    """(cells, offsets) of the correction CSV `p` (`path`, or a shipped copy), without the input check of `read`."""
+    return tuple(pd.read_csv(io.StringIO(t), keep_default_na=False) for t in _parts(p))
 
 
 def stamp_path(name):
@@ -110,25 +142,25 @@ def shift(tab, off, V, grp, seg):
 
 
 def fit_md5(name):
-    """md5 of the correction CSVs of `name` (blocks, offsets): which correction a product was made with (`tune_stamp`)."""
-    return {f: md5(f'{folder()}/{name}_{f}.csv') for f in ('blocks', 'offsets')}
+    """md5 of the cells and of the offsets of the correction `name`, each as its own CSV text: which correction a product was made with (`tune_stamp`)."""
+    return {f: hashlib.md5(t.encode()).hexdigest() for f, t in zip(('blocks', 'offsets'), _parts(path(name)))}
 
 
 def tune_stamp():
     """Inputs of the s² tune of `true_bucket/errors.ipynb` for the current `samples.set_paths`: `input_stamp` (calibration CSVs, ntuples, MC
     ntuple) + `fit_md5('data')`; stored in its stamp and compared by `true_bucket/results`, `figures` and `data_mc/` (raises if the data
     correction is missing)."""
-    if not all(os.path.exists(f'{folder()}/data_{f}.csv') for f in ('blocks', 'offsets')):
+    if not os.path.exists(path('data')):
         raise RuntimeError(f'{folder()}: data bias correction missing -- run data_mc/bias_correction.ipynb')
     return dict(inputs=input_stamp(), data_correction=fit_md5('data'))
 
 
 def read(name):
-    """(cells, offsets) written by `write`; raises if they were fitted on other inputs than the current `samples.set_paths` ones."""
+    """(cells, offsets) of `path(name)` written by `write`; raises if they were fitted on other inputs than the current `samples.set_paths` ones."""
     d = folder()
     if not stamp_matches(stamp_path(name), input_stamp()):
         raise RuntimeError(f'{d}: {name} bias correction missing or fitted on other inputs (calibration CSV or ntuples changed) -- rerun data_mc/bias_correction.ipynb')
-    return pd.read_csv(f'{d}/{name}_blocks.csv', keep_default_na=False), pd.read_csv(f'{d}/{name}_offsets.csv', keep_default_na=False)
+    return read_file(path(name))
 
 
 def corrector(df, cells, seg, P):

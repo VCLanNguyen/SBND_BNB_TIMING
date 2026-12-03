@@ -197,7 +197,7 @@ def variables_cache(sd=None, sm=None):
     vs = VARS + PLOT_VARS
     if sd is None:
         if not stamp_matches(p[:-4] + '.json', input_stamp()):
-            raise RuntimeError(f'{p}: missing or made from other inputs -- rerun bias_correction.ipynb § 2')
+            raise RuntimeError(f'{p}: missing or made from other inputs -- rerun bias_correction.ipynb 2. Slices')
         with np.load(p) as z:
             return {k: {v: z[f'{k}|{v}'] for v in vs} for k in ('data', 'mc')}
     os.makedirs(os.path.dirname(p), exist_ok=True)

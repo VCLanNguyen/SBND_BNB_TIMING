@@ -18,7 +18,12 @@ Run it after the `calibration/*` notebooks and before `true_bucket/errors`. It d
   | `mc_timing_calib_ntuple.root` | `MC_NTUPLE` | `2056c837d1d5ff94b9727a909995e0ba` |
 - **Outputs** in `OUT_DIR/data_mc/`:
   - `run{1,2}/data_entries.pkl`: data entries with the calibration applied
-  - `bias_correction/{data,mc}_blocks.csv`, `{data,mc}_offsets.csv`: the corrections. `true_bucket/errors` reads the data one.
+  - `bias_correction/data_bias_correction.csv`, `mc_bias_correction.csv`: the corrections. `true_bucket/errors` reads the data one. The `example_notebook/` notebooks read them, or the shipped copies:
+
+    | File | Shipped copy | md5 |
+    |---|---|---|
+    | `bias_correction/data_bias_correction.csv` | `data_bias_correction.csv` | `411e3dc4ac16885c093cb3b846f2b9f9` |
+    | `bias_correction/mc_bias_correction.csv` | `mc_bias_correction.csv` | `54dbaa37909a18f4a9effe0060ff5184` |
   - `bias_correction/variables.npz`: per-slice values of every variable
   - `figures/slice_corr_*.png`: the section and appendix figures
 - **Reruns:** after editing library code, delete `OUT_DIR` and rerun all notebooks.
@@ -35,16 +40,18 @@ Run it after the `calibration/*` notebooks and before `true_bucket/errors`. It d
 | `particle_prop_time_ns`, `photon_prop_time_ns`, `bfm_flash_*`, `bfm_charge_total`, `bfm_charge_center_x`, `bfm_charge_width_x`, `flash_tpc` | correction variables, with `nu_vtx_*` |
 | `bfm_charge_center_y`, `bfm_charge_center_z`, `bfm_charge_width_y`, `bfm_charge_width_z`, `bfm_chi2` | distributions only |
 
-### Correction blocks and offsets
+### Correction CSV
 
 | Column | Meaning |
 |---|---|
+| `kind` | `block` or `offset` row |
 | `block` | tech note Block − 1 |
 | `u`, `v`, `u_log`, `v_log` | block variables, `v` empty for a 1D curve, True = log₁₀ |
 | `grp`, `x_lo`, `x_hi` | flash TPC, \|vertex x\| band [cm] |
 | `uc`, `vc`, `x0`, `n` | cell centre, shift [ns], slices |
+| `seg`, `offset`, `err` | offset rows: run and segment, offset and its error [ns] |
 
-Offsets: `seg`, `grp`, `offset`, `err` [ns]. The shift of a slice is the sum over blocks plus its offset.
+The shift of a slice is the sum over blocks plus the offset of its segment and flash TPC.
 
 ## STOP: run the `true_bucket/*` notebooks before `prepare_data_mc`
 

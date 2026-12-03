@@ -28,17 +28,20 @@ OUT_DIR = f'{ROOT}/output'                                 # every notebook writ
 CALIB_CSV = {run: f'{OUT_DIR}/calibration/run{run}/sbnd_fine_calibration.csv' for run in (1, 2)}   # calibration/ → true_bucket/, data_mc/
 TRUE_BUCKET = f'{OUT_DIR}/true_bucket/true_bucket_density.npz'                                      # true_bucket/ → data_mc/
 TRUE_BUCKET_VARIANTS = f'{OUT_DIR}/true_bucket/true_bucket_variants.npz'                           # true_bucket/ → data_mc/ (MC error band from b)
+BIAS_CORRECTION = {s: f'{OUT_DIR}/data_mc/bias_correction/{s}_bias_correction.csv' for s in ('data', 'mc')}   # data_mc/ output, md5 vs the shipped copies
 
 # ===== Traces of the true bucket extraction (default: the shipped lists; a new trace store needs its own, true_bucket/README.md) =====
 TRACE_LIST = {run: f'{ROOT}/true_bucket/inputs/traces_run{run}.csv' for run in (1, 2)}
 
 # md5 of the shipped products (tech note results); a different md5 = a different calibration / true bucket than the tech note
 SHIPPED_MD5 = {'CALIB_CSV 1': 'c42556d92c6baea1ea59a46df497f40d', 'CALIB_CSV 2': '75c0cc15267aa93b04d6131e8348c88c',
-               'TRUE_BUCKET': 'fbf078ee58ed2ad518e5256e15c1cf6f', 'TRUE_BUCKET_VARIANTS': '3393b07429ebc55424cfd270b344e28c'}
+               'TRUE_BUCKET': 'fbf078ee58ed2ad518e5256e15c1cf6f', 'TRUE_BUCKET_VARIANTS': '3393b07429ebc55424cfd270b344e28c',
+               'BIAS_CORRECTION data': '411e3dc4ac16885c093cb3b846f2b9f9', 'BIAS_CORRECTION mc': '54dbaa37909a18f4a9effe0060ff5184'}
 
 # ===== below: no settings =====
 _abs = lambda p: os.path.normpath(os.path.join(ROOT, p)) if isinstance(p, str) else p
-DATA_NTUPLE, AD_STORE, CALIB_CSV, TRACE_LIST = ({k: _abs(v) for k, v in d.items()} for d in (DATA_NTUPLE, AD_STORE, CALIB_CSV, TRACE_LIST))
+DATA_NTUPLE, AD_STORE, CALIB_CSV, TRACE_LIST, BIAS_CORRECTION = ({k: _abs(v) for k, v in d.items()}
+                                                                 for d in (DATA_NTUPLE, AD_STORE, CALIB_CSV, TRACE_LIST, BIAS_CORRECTION))
 MC_NTUPLE, OUT_DIR, TRUE_BUCKET, TRUE_BUCKET_VARIANTS = (_abs(p) for p in (MC_NTUPLE, OUT_DIR, TRUE_BUCKET, TRUE_BUCKET_VARIANTS))
 
 
@@ -50,10 +53,10 @@ def out(section):
 
 
 def _configured(label):
-    # path the later notebooks read for a product label ('CALIB_CSV 1', 'TRUE_BUCKET', …)
+    # path the later notebooks read for a product label ('CALIB_CSV 1', 'TRUE_BUCKET', 'BIAS_CORRECTION data', …)
     name, _, key = label.partition(' ')
     value = globals()[name]
-    return value[int(key)] if key else value
+    return (value[int(key)] if key.isdigit() else value[key]) if key else value
 
 
 def check_md5(label, path):
@@ -69,7 +72,7 @@ def check_md5(label, path):
 
 
 def show(*names):
-    """Print the paths of `names` (any of DATA_NTUPLE, MC_NTUPLE, AD_STORE, CALIB_CSV, TRUE_BUCKET, TRUE_BUCKET_VARIANTS, TRACE_LIST, OUT_DIR); products
+    """Print the paths of `names` (any of DATA_NTUPLE, MC_NTUPLE, AD_STORE, CALIB_CSV, TRUE_BUCKET, TRUE_BUCKET_VARIANTS, BIAS_CORRECTION, TRACE_LIST, OUT_DIR); products
     are md5-checked against `SHIPPED_MD5` (`check_md5`), missing inputs raise; warns on another Python than `PYTHON`."""
     if sys.version_info[:2] != PYTHON:
         print(f'WARNING: Python {sys.version_info[0]}.{sys.version_info[1]}, the tech note results used {PYTHON[0]}.{PYTHON[1]} (requirements.txt)')
